@@ -12,19 +12,12 @@ import {
   ChevronDown,
   ChevronUp,
   Layers,
-  Info,
   Clock,
   Zap,
-  Tag,
-  CheckCircle2,
-  SlidersHorizontal,
   X,
   Server,
   Cpu,
   Search,
-  Radio,
-  Pause,
-  Play,
   Check,
 } from "lucide-react";
 import { ClusteredKeyword, TimePeriod, TrendCategory, TrendingResponse } from "@/lib/trending/types";
@@ -222,7 +215,6 @@ export default function TrendingRankings({ onSelectKeyword }: TrendingRankingsPr
     infraMode: "in_memory_lru",
   });
   const [isLoading, setIsLoading] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<string>("");
   const [expandedCluster, setExpandedCluster] = useState<string | null>(null);
   const [showAlgoModal, setShowAlgoModal] = useState(false);
 
@@ -254,7 +246,6 @@ export default function TrendingRankings({ onSelectKeyword }: TrendingRankingsPr
       setItems(DEFAULT_FALLBACK_ITEMS);
     } finally {
       if (!isSilent) setIsLoading(false);
-      setLastUpdated(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
       setIsJustUpdated(true);
       setTimeout(() => setIsJustUpdated(false), 2200);
     }
@@ -262,8 +253,11 @@ export default function TrendingRankings({ onSelectKeyword }: TrendingRankingsPr
 
   // 필터나 카테고리 변경 시 즉시 패치 & 카운트다운 초기화
   useEffect(() => {
-    fetchRankings(period, category, false);
-    setCountdown(refreshInterval);
+    const timer = setTimeout(() => {
+      fetchRankings(period, category, false);
+      setCountdown(refreshInterval);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [period, category, fetchRankings, refreshInterval]);
 
   // 실시간 자동 새로고침 카운트다운 타이머 & 탭 가시성(visibilitychange) 연동

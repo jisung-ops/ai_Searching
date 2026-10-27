@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { isToolUIPart, getToolName } from "ai";
+import { isToolUIPart, getToolName, UIMessage } from "ai";
 import {
   Brain,
   Search,
@@ -25,17 +25,22 @@ interface SourceData {
 }
 
 interface SearchPathGraphProps {
-  messageParts: any[];
+  messageParts?: UIMessage["parts"];
   isLoading: boolean;
-  isCurrentMessage: boolean;
+  isCurrentMessage?: boolean;
   userQuestion: string;
   onSelectFinalAnswer?: () => void;
+}
+
+interface ToolPartLike {
+  state?: string;
+  args?: { query?: string };
+  output?: { results?: SourceData[] } | SourceData[];
 }
 
 export default function SearchPathGraph({
   messageParts,
   isLoading,
-  isCurrentMessage,
   userQuestion,
   onSelectFinalAnswer,
 }: SearchPathGraphProps) {
@@ -56,17 +61,18 @@ export default function SearchPathGraph({
   const allUniqueSources: SourceData[] = [];
   const globalUrlSet = new Set<string>();
 
-  const stepDetails = searchParts.map((part, idx) => {
+  const stepDetails = searchParts.map((rawPart, idx) => {
+    const part = rawPart as unknown as ToolPartLike;
     const query = part.args?.query || "";
     const isStepCompleted =
-      part.state === "output-available" || (part as any).state === "result";
+      part.state === "output-available" || part.state === "result";
 
-    let rawSources: any[] = [];
-    if (isStepCompleted && "output" in part && part.output) {
+    let rawSources: SourceData[] = [];
+    if (isStepCompleted && part.output) {
       if (Array.isArray(part.output)) {
         rawSources = part.output;
-      } else if (typeof part.output === "object" && "results" in part.output) {
-        rawSources = (part.output as any).results || [];
+      } else if (typeof part.output === "object" && "results" in part.output && Array.isArray(part.output.results)) {
+        rawSources = part.output.results;
       }
     }
 
@@ -217,7 +223,7 @@ export default function SearchPathGraph({
                     <div className="flex items-center gap-1.5 p-2 rounded-lg bg-card/80 border border-border/50 text-xs font-mono text-foreground/80 mb-2.5">
                       <Search className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                       <span className="truncate" title={step.query}>
-                        "{step.query}"
+                        &ldquo;{step.query}&rdquo;
                       </span>
                     </div>
                   </div>
@@ -306,7 +312,7 @@ export default function SearchPathGraph({
             <div className="flex items-start gap-2">
               <span className="text-purple-500 font-bold shrink-0">•</span>
               <span>
-                <strong>질문 맥락:</strong> "{userQuestion}" 주제에 관한 다각도 웹 데이터 교차 검증 완료
+                <strong>질문 맥락:</strong> &ldquo;{userQuestion}&rdquo; 주제에 관한 다각도 웹 데이터 교차 검증 완료
               </span>
             </div>
             <div className="flex items-start gap-2">

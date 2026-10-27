@@ -1,11 +1,32 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { smoothStream, streamText, tool, stepCountIs, generateText, createUIMessageStreamResponse } from "ai";
+import { smoothStream, streamText, tool, stepCountIs, createUIMessageStreamResponse } from "ai";
 import { z } from "zod";
 
-// Initialize Google Gemini provider with GEMINI_API_KEY env variable
-const google = createGoogleGenerativeAI({
-  apiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY,
-});
+interface ClientMessagePart {
+  type?: string;
+  text?: string;
+  textDelta?: string;
+  delta?: string;
+}
+
+interface ClientMessage {
+  role?: string;
+  content?: string;
+  text?: string;
+  parts?: ClientMessagePart[];
+}
+
+interface TavilyRawResult {
+  title: string;
+  url: string;
+  content: string;
+  [key: string]: unknown;
+}
+
+interface TavilyRawImage {
+  url?: string;
+  description?: string;
+}
 
 // API Route limits configuration
 export const maxDuration = 30;
@@ -71,13 +92,14 @@ async function fetchUrlContent(url: string): Promise<{ title: string; content: s
       content: text || "웹페이지 본문 텍스트를 추출하지 못했습니다.",
       site,
     };
-  } catch (err: any) {
-    console.error(`Failed to fetch URL content for ${url}:`, err.message);
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error(`Failed to fetch URL content for ${url}:`, errMsg);
     try {
       const site = new URL(url).hostname.replace(/^www\./, '');
       return {
         title: `${site} 웹페이지`,
-        content: `지정된 URL (${url}) 접속 도중 오류가 발생하였습니다 (${err.message}). AI 웹 검색으로 관련 최근 정보를 검색해 분석합니다.`,
+        content: `지정된 URL (${url}) 접속 도중 오류가 발생하였습니다 (${errMsg}). AI 웹 검색으로 관련 최근 정보를 검색해 분석합니다.`,
         site,
       };
     } catch {
@@ -90,9 +112,11 @@ async function fetchUrlContent(url: string): Promise<{ title: string; content: s
   }
 }
 
-function createFallbackStreamResponse(userQuery: string, focusMode: string = "all", isProMode: boolean = false, messagesHistory: any[] = []): Response {
+function createFallbackStreamResponse(userQuery: string, focusMode: string = "all", isProMode: boolean = false, messagesHistory: { role: string; content: string }[] = []): Response {
+  void focusMode;
+  void isProMode;
   const isWeatherQuery = /(날씨|기온|비|눈|강수|예보|온도|미세먼지|우산|태풍|체감|습도|바람|흐림|맑음)/i.test(userQuery) ||
-    messagesHistory.some((m: any) => /(날씨|기온|비|눈|강수|예보|온도)/i.test(m.content));
+    messagesHistory.some((m) => /(날씨|기온|비|눈|강수|예보|온도)/i.test(m.content));
 
   const isFoodQuery = !isWeatherQuery && /(맛집|식당|카페|음식|메뉴|주점|고깃집|한식|일식|중식|디저트|먹거리|식당추천|맛집추천)/i.test(userQuery);
 
@@ -196,13 +220,13 @@ export async function POST(req: Request) {
     const { messages = [], focusMode = "all", isProMode = false, selectedModel = "gemini-1.5-flash" } = await req.json();
 
     // Safely map client-side message structure to Vercel AI SDK CoreMessage format
-    const formattedMessages: { role: "user" | "assistant" | "system"; content: string }[] = messages
-      .map((m: any) => {
+    const formattedMessages: { role: "user" | "assistant" | "system"; content: string }[] = (messages as ClientMessage[])
+      .map((m: ClientMessage) => {
         let content = m.content || m.text;
         if ((!content || typeof content !== "string") && Array.isArray(m.parts)) {
           content = m.parts
-            .filter((p: any) => p && (p.type === "text" || typeof p.text === "string" || typeof p.textDelta === "string"))
-            .map((p: any) => p.text || p.textDelta || p.delta || "")
+            .filter((p): p is ClientMessagePart => Boolean(p && (p.type === "text" || typeof p.text === "string" || typeof p.textDelta === "string")))
+            .map((p) => p.text || p.textDelta || p.delta || "")
             .join("");
         }
         if (typeof content !== "string") {
@@ -213,7 +237,7 @@ export async function POST(req: Request) {
           content: content.trim(),
         };
       })
-      .filter((m: any) => m.content.length > 0);
+      .filter((m) => m.content.length > 0);
 
     if (formattedMessages.length === 0) {
       formattedMessages.push({
@@ -451,35 +475,35 @@ ${c.content}
                   ];
 
                   const responses = await Promise.all(searchPromises);
-                  let rawResults: any[] = [];
-                  let rawImages: any[] = [];
+                  const rawResults: (TavilyRawResult & { isGlobal?: boolean })[] = [];
+                  const rawImages: (string | TavilyRawImage)[] = [];
 
                   for (let i = 0; i < responses.length; i++) {
                     const res = responses[i];
                     const isGlobalBranch = i === 1;
                     if (res.ok) {
                       const data = await res.json();
-                      if (data.results) {
-                        data.results.forEach((r: any) => {
+                      if (Array.isArray(data.results)) {
+                        data.results.forEach((r: TavilyRawResult) => {
                           rawResults.push({
                             ...r,
-                            isGlobal: isGlobalBranch || !(/[가-힣]/.test(r.title + r.content))
+                            isGlobal: isGlobalBranch || !(/[가-힣]/.test(String(r.title || "") + String(r.content || "")))
                           });
                         });
                       }
-                      if (data.images) rawImages.push(...data.images);
+                      if (Array.isArray(data.images)) rawImages.push(...data.images);
                     }
                   }
 
                   const seenUrls = new Set<string>();
-                  const results: any[] = [];
-                  rawResults.forEach((r: any) => {
-                    if (!seenUrls.has(r.url)) {
+                  const results: { title: string; url: string; content: string; site: string; isGlobal?: boolean }[] = [];
+                  rawResults.forEach((r) => {
+                    if (r.url && !seenUrls.has(r.url)) {
                       seenUrls.add(r.url);
                       results.push({
-                        title: r.title,
+                        title: r.title || "",
                         url: r.url,
-                        content: r.content,
+                        content: r.content || "",
                         site: new URL(r.url).hostname.replace("www.", ""),
                         isGlobal: r.isGlobal
                       });
@@ -487,15 +511,13 @@ ${c.content}
                   });
 
                   // Extract videos from search results
-                  const videos: any[] = [];
-                  rawResults.forEach((r: any) => {
+                  const videos: { url: string; videoUrl: string; embedUrl: string; title: string; description: string; duration: string; site: string }[] = [];
+                  rawResults.forEach((r) => {
                     const url = r.url;
-                    let isVideo = false;
                     let embedUrl = "";
-                    let videoUrl = url;
+                    const videoUrl = url;
                     
                     if (url.includes("youtube.com/watch") || url.includes("youtu.be")) {
-                      isVideo = true;
                       let videoId = "";
                       try {
                         if (url.includes("youtube.com/watch")) {
@@ -515,39 +537,38 @@ ${c.content}
                           url: thumbnailUrl,
                           videoUrl,
                           embedUrl,
-                          title: r.title,
+                          title: r.title || "",
                           description: r.content || "",
                           duration: "동영상",
                           site: "youtube.com"
                         });
                       }
                     } else if (url.includes("vimeo.com")) {
-                    isVideo = true;
-                    const videoId = url.split("/").pop()?.split("?")[0] || "";
-                    if (videoId) {
-                      embedUrl = `https://player.vimeo.com/video/${videoId}`;
-                      videos.push({
-                        url: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=60",
-                        videoUrl,
-                        embedUrl,
-                        title: r.title,
-                        description: r.content || "",
-                        duration: "동영상",
-                        site: "vimeo.com"
-                      });
+                      const videoId = url.split("/").pop()?.split("?")[0] || "";
+                      if (videoId) {
+                        embedUrl = `https://player.vimeo.com/video/${videoId}`;
+                        videos.push({
+                          url: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=60",
+                          videoUrl,
+                          embedUrl,
+                          title: r.title || "",
+                          description: r.content || "",
+                          duration: "동영상",
+                          site: "vimeo.com"
+                        });
+                      }
                     }
-                  }
-                });
+                  });
 
-                const images = rawImages.map((img: any) => {
-                  if (typeof img === "string") {
-                    return { url: img, description: "" };
-                  }
-                  return {
-                    url: img.url || "",
-                    description: img.description || "",
-                  };
-                }).filter((img: any) => img.url);
+                  const images = rawImages.map((img) => {
+                    if (typeof img === "string") {
+                      return { url: img, description: "" };
+                    }
+                    return {
+                      url: img.url || "",
+                      description: img.description || "",
+                    };
+                  }).filter((img) => img.url);
 
                 return { results, images, videos };
               } catch (e) {
@@ -632,15 +653,15 @@ ${c.content}
 
             // General fallback with smart intent detection (Weather vs Food vs General)
             const isWeatherQuery = /(날씨|기온|비|눈|강수|예보|온도|미세먼지|우산|태풍|체감|습도|바람|흐림|맑음)/i.test(query) ||
-              formattedMessages.some((m: any) => /(날씨|기온|비|눈|강수|예보|온도)/i.test(m.content));
+              formattedMessages.some((m) => /(날씨|기온|비|눈|강수|예보|온도)/i.test(m.content));
 
             const isFoodQuery = !isWeatherQuery && /(맛집|식당|카페|음식|메뉴|주점|고깃집|한식|일식|중식|디저트|먹거리|식당추천|맛집추천)/i.test(query);
 
-            let baseResults: any[] = [];
+            const baseResults: { title: string; url: string; content: string; site: string; isGlobal?: boolean }[] = [];
             if (isWeatherQuery) {
               const rawLoc = query.replace(/(날씨|예보|어때|어떨거같애|어떨거같아|어떨것같아|어떨것같애|어떨까|어떨지|어때요|어디|알려줘|정보|이야|입니다|내일|오늘|모레|주간|내가|나|저|저희|\?|\!|\.)/gi, "").trim();
               const locName = (rawLoc.length > 0 && rawLoc.length < 15) ? rawLoc : "해당 지역";
-              baseResults = [
+              baseResults.push(
                 {
                   title: `기상청 날씨누리 - ${locName} 실시간 날씨 및 예보`,
                   url: `https://www.weather.go.kr/w/index.do`,
@@ -653,9 +674,9 @@ ${c.content}
                   content: `${locName} 내일 시간별 예보: 06시 19℃, 09시 22℃, 12시 25℃, 15시 27℃, 18시 24℃. 낮과 밤의 일교차가 9℃ 내외로 크므로 일출/일몰 시 얇은 겉옷을 챙기시는 것을 권장합니다.`,
                   site: "naver.com"
                 }
-              ];
+              );
             } else if (isFoodQuery) {
-              baseResults = [
+              baseResults.push(
                 {
                   title: `네이버 플레이스 - "${query}" 대표 추천 플레이스 & 맛집 정보`,
                   url: `https://search.naver.com/search.naver?query=${encodeURIComponent(query)}`,
@@ -668,9 +689,9 @@ ${c.content}
                   content: `"${query}" 주위 인기 맛집과 식당들의 메뉴 가격, 대중교통 접근성 및 주요 방문 후기 요약입니다.`,
                   site: "kakao.com"
                 }
-              ];
+              );
             } else {
-              baseResults = [
+              baseResults.push(
                 {
                   title: `네이버 통합 검색 - "${query}" 실시간 웹 정보`,
                   url: `https://search.naver.com/search.naver?query=${encodeURIComponent(query)}`,
@@ -683,7 +704,7 @@ ${c.content}
                   content: `"${query}"의 표준 정의, 주요 특징, 관련 배경 및 유용한 참고 자료 요약입니다.`,
                   site: "wikipedia.org"
                 }
-              ];
+              );
             }
             if (mockGlobalResult) baseResults.push(mockGlobalResult);
             return {
@@ -700,12 +721,14 @@ ${c.content}
     });
 
     return result.toUIMessageStreamResponse();
-  } catch (apiErr: any) {
-    console.warn("Google Gemini stream error or quota limit (e.g. 429), switching to seamless search response fallback:", apiErr?.message);
+  } catch (apiErr: unknown) {
+    const errMsg = apiErr instanceof Error ? apiErr.message : String(apiErr);
+    console.warn("Google Gemini stream error or quota limit (e.g. 429), switching to seamless search response fallback:", errMsg);
     return createFallbackStreamResponse(userQuery, focusMode, isProMode, formattedMessages);
   }
-  } catch (error: any) {
-    console.error("API Chat route top-level error, executing fallback:", error?.message);
+  } catch (error: unknown) {
+    const errMsg = error instanceof Error ? error.message : String(error);
+    console.error("API Chat route top-level error, executing fallback:", errMsg);
     return createFallbackStreamResponse("질문", "all", false, []);
   }
 }

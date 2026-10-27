@@ -104,7 +104,7 @@ export default function CopilotRefinement({
     // Compile refined query
     const optionsArray = Object.entries(selectedOptions)
       .sort(([a], [b]) => Number(a) - Number(b))
-      .map(([_, val]) => val)
+      .map(([, val]) => val)
       .filter(Boolean);
 
     let refinedQuery = query;

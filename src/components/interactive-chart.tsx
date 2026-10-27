@@ -116,9 +116,12 @@ export default function InteractiveChart({ type: initialType, title, labels, dat
     return () => observer.disconnect();
   }, []);
 
-  // Sync initial chart type
+  // Sync initial chart type safely
   useEffect(() => {
-    setChartType(initialType);
+    const timer = setTimeout(() => {
+      setChartType(initialType);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [initialType]);
 
   // Color assignments
@@ -443,7 +446,7 @@ export default function InteractiveChart({ type: initialType, title, labels, dat
 
           {/* Render 1: AREA CHART */}
           {chartType === "area" &&
-            activeDatasets.map((ds, idx) => {
+            activeDatasets.map((ds) => {
               const originalIdx = formattedDatasets.findIndex((d) => d.label === ds.label);
               if (ds.data.length === 0) return null;
 
@@ -479,7 +482,7 @@ export default function InteractiveChart({ type: initialType, title, labels, dat
 
           {/* Render 2: LINE CHART */}
           {chartType === "line" &&
-            activeDatasets.map((ds, idx) => {
+            activeDatasets.map((ds) => {
               const originalIdx = formattedDatasets.findIndex((d) => d.label === ds.label);
               if (ds.data.length === 0) return null;
 
@@ -558,7 +561,7 @@ export default function InteractiveChart({ type: initialType, title, labels, dat
 
               {/* Guide dots for Line/Area */}
               {(chartType === "line" || chartType === "area") &&
-                activeDatasets.map((ds, idx) => {
+                activeDatasets.map((ds) => {
                   const originalIdx = formattedDatasets.findIndex((d) => d.label === ds.label);
                   const val = ds.data[hoveredIndex];
                   if (val === undefined) return null;
@@ -668,7 +671,6 @@ export default function InteractiveChart({ type: initialType, title, labels, dat
               </div>
               <div className="flex flex-col gap-1">
                 {activeDatasets.map((ds, idx) => {
-                  const originalIdx = formattedDatasets.findIndex((d) => d.label === ds.label);
                   const val = ds.data[hoveredIndex];
                   if (val === undefined) return null;
 

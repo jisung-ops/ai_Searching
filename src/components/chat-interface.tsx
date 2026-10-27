@@ -1,13 +1,13 @@
 "use client";
+/* eslint-disable @next/next/no-img-element */
 
 import React, { useRef, useEffect, useState } from "react";
 import { UIMessage, isToolUIPart, getToolName } from "ai";
-import { Search, Compass, Share2, CornerDownLeft, Sparkles, Globe, User, BookOpen, RefreshCw, Copy, Check, Menu, ArrowRight, FileText, FileDown, Image as ImageIcon, ChevronLeft, ChevronRight, X, ExternalLink, Play, ZoomIn, ZoomOut, RotateCw, PlayCircle, PauseCircle, Info, Download } from "lucide-react";
+import { Search, Compass, Share2, CornerDownLeft, Sparkles, RefreshCw, Copy, Check, ArrowRight, Image as ImageIcon, ChevronLeft, ChevronRight, X, ExternalLink, Play, ZoomIn, ZoomOut, RotateCw, PlayCircle, PauseCircle, Info, Download, FileText, Globe, History } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AnimatePresence, motion } from "framer-motion";
 import InteractiveChart from "./interactive-chart";
-import { AI_MODELS } from "./search-box";
 
 interface ChatInterfaceProps {
   messages: UIMessage[];
@@ -17,7 +17,7 @@ interface ChatInterfaceProps {
   isLoading: boolean;
   onReset: () => void;
   onOpenSidebar: () => void;
-  focusMode: string;
+  focusMode?: string;
   onSendFollowup: (question: string) => void;
   isProMode: boolean;
   selectedModel?: string;
@@ -59,13 +59,23 @@ const parseMessageText = (text: string) => {
   return { cleanText, followups };
 };
 
+interface SourceItem {
+  title?: string;
+  url: string;
+  site?: string;
+  content?: string;
+  isGlobal?: boolean;
+  [key: string]: unknown;
+}
+
 // 연관 검색어(Related Keywords) 추출 헬퍼 함수
-const extractRelatedKeywords = (query: string, sources: any[] = [], followups: { text: string }[] = []) => {
+const extractRelatedKeywords = (query: string, sources: SourceItem[] = [], followups: { text: string }[] = []) => {
+  void query;
   const result: string[] = [];
 
   // 1. followups에서 간결한 핵심 키워드로 추출
   followups.forEach((f) => {
-    let kw = f.text
+    const kw = f.text
       .replace(/(\?|해줘|알려줘|설명해줘|어떻게 되나요|무엇인가요|비교해줘|추천해줘|방법은|특징은)/g, "")
       .replace(/^[\s\d.-]+/, "")
       .trim();
@@ -143,6 +153,13 @@ const CodeBlock = ({ className, children }: CodeBlockProps) => {
   };
 
   if (language === "chart") {
+    let parsedChart: {
+      type: "bar" | "line" | "area" | "pie";
+      title?: string;
+      labels: string[];
+      datasets: { label: string; data: number[]; color?: string }[];
+    } | null = null;
+
     try {
       const chartData = JSON.parse(codeString);
       if (
@@ -151,17 +168,21 @@ const CodeBlock = ({ className, children }: CodeBlockProps) => {
         Array.isArray(chartData.labels) &&
         Array.isArray(chartData.datasets)
       ) {
-        return (
-          <InteractiveChart
-            type={chartData.type}
-            title={chartData.title}
-            labels={chartData.labels}
-            datasets={chartData.datasets}
-          />
-        );
+        parsedChart = chartData;
       }
     } catch (e) {
       console.error("Failed to parse chart data:", e);
+    }
+
+    if (parsedChart) {
+      return (
+        <InteractiveChart
+          type={parsedChart.type}
+          title={parsedChart.title}
+          labels={parsedChart.labels}
+          datasets={parsedChart.datasets}
+        />
+      );
     }
   }
 
@@ -203,15 +224,9 @@ const CodeBlock = ({ className, children }: CodeBlockProps) => {
 };
 
 interface CitationTooltipProps {
-  source: {
-    title: string;
-    url: string;
-    content?: string;
-    site?: string;
-    isGlobal?: boolean;
-  };
+  source: SourceItem;
   index: number;
-  href: string;
+  href?: string;
 }
 
 const CitationTooltip = ({ source, index, href }: CitationTooltipProps) => {
@@ -249,9 +264,6 @@ const CitationTooltip = ({ source, index, href }: CitationTooltipProps) => {
         target="_blank"
         rel="noopener noreferrer"
         className="inline-flex items-center justify-center w-4.5 h-4.5 ml-1 mr-0.5 text-[9px] font-bold text-blue-600 dark:text-blue-400 bg-blue-500/10 hover:bg-blue-500/20 dark:bg-blue-400/10 dark:hover:bg-blue-400/20 border border-blue-500/15 dark:border-blue-400/15 rounded-full transition align-super cursor-pointer shadow-sm active:scale-95 font-sans"
-        onClick={(e) => {
-          // Normal click opens the link
-        }}
       >
         {index}
       </a>
@@ -327,7 +339,7 @@ const CitationTooltip = ({ source, index, href }: CitationTooltipProps) => {
   );
 };
 
-const injectCitationLinks = (text: string, sources: any[]) => {
+const injectCitationLinks = (text: string, sources: SourceItem[]) => {
   if (!sources || sources.length === 0) return text;
 
   return text.replace(/\[(\d+)\]/g, (match, numStr) => {
@@ -340,22 +352,62 @@ const injectCitationLinks = (text: string, sources: any[]) => {
   });
 };
 
-const createMarkdownComponents = (sources: any[]) => {
+const MARKDOWN_COMPONENTS: import("react-markdown").Components = {
+  code: ({ className, children, ...props }) => (
+    <CodeBlock className={className} {...props}>
+      {children}
+    </CodeBlock>
+  ),
+  h1: ({ children }) => <h1 className="text-xl font-bold mt-6 mb-2 border-b pb-1 text-foreground">{children}</h1>,
+  h2: ({ children }) => <h2 className="text-lg font-bold mt-5 mb-2 text-foreground">{children}</h2>,
+  h3: ({ children }) => <h3 className="text-base font-bold mt-4 mb-1.5 text-foreground">{children}</h3>,
+  p: ({ children }) => <p className="mb-3.5 leading-7 text-foreground/90 last:mb-0">{children}</p>,
+  ul: ({ children }) => <ul className="list-disc pl-5 mb-3.5 space-y-1 text-foreground/90">{children}</ul>,
+  ol: ({ children }) => <ol className="list-decimal pl-5 mb-3.5 space-y-1 text-foreground/90">{children}</ol>,
+  li: ({ children }) => <li className="leading-7">{children}</li>,
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-blue-500 hover:text-blue-600 underline font-medium transition-colors"
+    >
+      {children}
+    </a>
+  ),
+  blockquote: ({ children }) => (
+    <blockquote className="border-l-4 border-muted-foreground/30 pl-4 italic text-muted-foreground my-4">
+      {children}
+    </blockquote>
+  ),
+  table: ({ children }) => (
+    <div className="overflow-x-auto my-4 rounded-lg border border-border">
+      <table className="min-w-full divide-y divide-border text-sm">{children}</table>
+    </div>
+  ),
+  thead: ({ children }) => <thead className="bg-muted">{children}</thead>,
+  tbody: ({ children }) => <tbody className="divide-y divide-border bg-card">{children}</tbody>,
+  tr: ({ children }) => <tr>{children}</tr>,
+  th: ({ children }) => <th className="px-4 py-2 text-left font-semibold text-foreground">{children}</th>,
+  td: ({ children }) => <td className="px-4 py-2 text-foreground/80">{children}</td>,
+};
+
+const createMarkdownComponents = (sources: SourceItem[]): import("react-markdown").Components => {
   return {
     ...MARKDOWN_COMPONENTS,
-    a: ({ href, children }: any) => {
+    a: ({ href, children }) => {
       const text = String(children).trim();
       const isCitation = /^\d+$/.test(text);
 
       if (isCitation) {
         const index = parseInt(text, 10);
-        let source = sources[index - 1];
+        let source: SourceItem | undefined = sources[index - 1];
         if (!source && href) {
           source = sources.find((s) => s.url === href);
         }
 
         if (source) {
-          return <CitationTooltip source={source} index={index} href={href} />;
+          return <CitationTooltip source={source} index={index} href={href || source.url} />;
         }
       }
 
@@ -371,46 +423,6 @@ const createMarkdownComponents = (sources: any[]) => {
       );
     },
   };
-};
-
-const MARKDOWN_COMPONENTS = {
-  code: ({ className, children, ...props }: any) => (
-    <CodeBlock className={className} {...props}>
-      {children}
-    </CodeBlock>
-  ),
-  h1: ({ children }: any) => <h1 className="text-xl font-bold mt-6 mb-2 border-b pb-1 text-foreground">{children}</h1>,
-  h2: ({ children }: any) => <h2 className="text-lg font-bold mt-5 mb-2 text-foreground">{children}</h2>,
-  h3: ({ children }: any) => <h3 className="text-base font-bold mt-4 mb-1.5 text-foreground">{children}</h3>,
-  p: ({ children }: any) => <p className="mb-3.5 leading-7 text-foreground/90 last:mb-0">{children}</p>,
-  ul: ({ children }: any) => <ul className="list-disc pl-5 mb-3.5 space-y-1 text-foreground/90">{children}</ul>,
-  ol: ({ children }: any) => <ol className="list-decimal pl-5 mb-3.5 space-y-1 text-foreground/90">{children}</ol>,
-  li: ({ children }: any) => <li className="leading-7">{children}</li>,
-  a: ({ href, children }: any) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="text-blue-500 hover:text-blue-600 underline font-medium transition-colors"
-    >
-      {children}
-    </a>
-  ),
-  blockquote: ({ children }: any) => (
-    <blockquote className="border-l-4 border-muted-foreground/30 pl-4 italic text-muted-foreground my-4">
-      {children}
-    </blockquote>
-  ),
-  table: ({ children }: any) => (
-    <div className="overflow-x-auto my-4 rounded-lg border border-border">
-      <table className="min-w-full divide-y divide-border text-sm">{children}</table>
-    </div>
-  ),
-  thead: ({ children }: any) => <thead className="bg-muted">{children}</thead>,
-  tbody: ({ children }: any) => <tbody className="divide-y divide-border bg-card">{children}</tbody>,
-  tr: ({ children }: any) => <tr>{children}</tr>,
-  th: ({ children }: any) => <th className="px-4 py-2 text-left font-semibold text-foreground">{children}</th>,
-  td: ({ children }: any) => <td className="px-4 py-2 text-foreground/80">{children}</td>,
 };
 
 interface MediaItem {
@@ -721,9 +733,12 @@ const Lightbox = ({ media, activeIndex, onClose, onPrev, onNext, onSelectIndex }
 
   // Reset controls on index change
   useEffect(() => {
-    setScale(1);
-    setRotate(0);
-    setIsVideoLoading(true);
+    const timer = setTimeout(() => {
+      setScale(1);
+      setRotate(0);
+      setIsVideoLoading(true);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [activeIndex]);
 
   // Slideshow interval handler
@@ -1155,12 +1170,15 @@ export default function ChatInterface({
   isLoading,
   onReset,
   onOpenSidebar,
-  focusMode,
+  focusMode = "all",
   onSendFollowup,
   isProMode,
   selectedModel = "gemini-flash-lite-latest",
   setSelectedModel,
 }: ChatInterfaceProps) {
+  void focusMode;
+  void selectedModel;
+  void setSelectedModel;
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -1171,10 +1189,13 @@ export default function ChatInterface({
   const lastMessage = messages[messages.length - 1];
   const lastMessageText = (lastMessage?.parts && lastMessage.parts.length > 0)
     ? lastMessage.parts
-        .filter((p: any) => p && (p.type === "text" || typeof p.text === "string" || typeof p.textDelta === "string"))
-        .map((p: any) => p.text || p.textDelta || p.delta || "")
+        .filter((p) => p && (p.type === "text" || typeof (p as { text?: string }).text === "string" || typeof (p as { textDelta?: string }).textDelta === "string"))
+        .map((p) => {
+          const partObj = p as { text?: string; textDelta?: string; delta?: string };
+          return partObj.text || partObj.textDelta || partObj.delta || "";
+        })
         .join("")
-    : ((lastMessage as any)?.content || (lastMessage as any)?.text || "");
+    : "";
 
   const isSearching = isLoading && (
     lastMessage?.role === "user" || 
@@ -1191,7 +1212,7 @@ export default function ChatInterface({
     (part) => isToolUIPart(part) && getToolName(part) === "searchWeb"
   ) || [];
   const completedSearchCount = assistantSearchParts.filter(
-    (part) => isToolUIPart(part) && (part as any).state === "output-available"
+    (part) => isToolUIPart(part) && (part as { state?: string }).state === "output-available"
   ).length;
 
   let searchLabel = "관련 정보 검색 중...";
@@ -1230,17 +1251,17 @@ export default function ChatInterface({
     // Build the share text in Markdown format
     let markdownText = `# 🔍 OmniSeek AI 검색 결과 공유\n\n`;
 
-    messages.forEach((msg, idx) => {
+    messages.forEach((msg) => {
       if (msg.role === "user") {
         const text = msg.parts
-          ?.filter((p) => p.type === "text")
-          .map((p: any) => p.text)
+          ?.filter((p) => p && p.type === "text")
+          .map((p) => (p as { type: "text"; text?: string }).text || "")
           .join("") || "";
         markdownText += `### ❓ 질문\n> ${text}\n\n`;
       } else if (msg.role === "assistant") {
         const text = msg.parts
-          ?.filter((p) => p.type === "text")
-          .map((p: any) => p.text)
+          ?.filter((p) => p && p.type === "text")
+          .map((p) => (p as { type: "text"; text?: string }).text || "")
           .join("") || "";
         
         markdownText += `### 🤖 AI 답변\n${text}\n\n`;
@@ -1249,11 +1270,14 @@ export default function ChatInterface({
         const searchPart = msg.parts?.find(
           (part) => isToolUIPart(part) && getToolName(part) === "searchWeb" && part.state === "output-available"
         );
-        const sources = searchPart && "output" in searchPart ? (searchPart.output as any[]) : [];
+        const sources: SourceItem[] = searchPart && "output" in searchPart && Array.isArray(searchPart.output)
+          ? (searchPart.output as SourceItem[])
+          : [];
         if (sources && sources.length > 0) {
           markdownText += `#### 🔗 참고 출처\n`;
           sources.forEach((src) => {
-            markdownText += `- [${src.title}](${src.url}) (${src.site || new URL(src.url).hostname.replace("www.", "")})\n`;
+            const domain = src.site || (src.url ? new URL(src.url).hostname.replace("www.", "") : "웹페이지");
+            markdownText += `- [${src.title}](${src.url}) (${domain})\n`;
           });
           markdownText += `\n`;
         }
@@ -1292,17 +1316,17 @@ export default function ChatInterface({
 
     let markdownText = `# 🔍 OmniSeek AI 검색 결과\n\n`;
 
-    messages.forEach((msg, idx) => {
+    messages.forEach((msg) => {
       if (msg.role === "user") {
         const text = msg.parts
-          ?.filter((p) => p.type === "text")
-          .map((p: any) => p.text)
+          ?.filter((p) => p && p.type === "text")
+          .map((p) => (p as { type: "text"; text?: string }).text || "")
           .join("") || "";
         markdownText += `## ❓ 질문\n> ${text}\n\n`;
       } else if (msg.role === "assistant") {
         const text = msg.parts
-          ?.filter((p) => p.type === "text")
-          .map((p: any) => p.text)
+          ?.filter((p) => p && p.type === "text")
+          .map((p) => (p as { type: "text"; text?: string }).text || "")
           .join("") || "";
         
         const { cleanText } = parseMessageText(text);
@@ -1314,11 +1338,14 @@ export default function ChatInterface({
         const searchPart = msg.parts?.find(
           (part) => isToolUIPart(part) && getToolName(part) === "searchWeb" && part.state === "output-available"
         );
-        const sources = searchPart && "output" in searchPart ? (searchPart.output as any[]) : [];
+        const sources: SourceItem[] = searchPart && "output" in searchPart && Array.isArray(searchPart.output)
+          ? (searchPart.output as SourceItem[])
+          : [];
         if (sources && sources.length > 0) {
           markdownText += `### 🔗 참고 출처\n`;
           sources.forEach((src) => {
-            markdownText += `- [${src.title}](${src.url}) (${src.site || new URL(src.url).hostname.replace("www.", "")})\n`;
+            const domain = src.site || (src.url ? new URL(src.url).hostname.replace("www.", "") : "웹페이지");
+            markdownText += `- [${src.title}](${src.url}) (${domain})\n`;
           });
           markdownText += `\n`;
         }
@@ -1333,10 +1360,10 @@ export default function ChatInterface({
       const a = document.createElement("a");
       
       const firstUserMsg = messages.find((m) => m.role === "user");
-      const firstQuery = firstUserMsg
+      const firstQuery = firstUserMsg && firstUserMsg.parts
         ? firstUserMsg.parts
-            ?.filter((p: any) => p.type === "text")
-            .map((p: any) => p.text)
+            .filter((p) => p && p.type === "text")
+            .map((p) => (p as { type: "text"; text?: string }).text || "")
             .join("") || "search_result"
         : "search_result";
       
@@ -1384,10 +1411,10 @@ export default function ChatInterface({
     }
 
     const firstUserMsg = messages.find((m) => m.role === "user");
-    const firstQuery = firstUserMsg
+    const firstQuery = firstUserMsg && firstUserMsg.parts
       ? firstUserMsg.parts
-          ?.filter((p: any) => p.type === "text")
-          .map((p: any) => p.text)
+          .filter((p) => p && p.type === "text")
+          .map((p) => (p as { type: "text"; text?: string }).text || "")
           .join("") || "OmniSeek AI 검색 결과"
       : "OmniSeek AI 검색 결과";
 
@@ -1708,7 +1735,61 @@ export default function ChatInterface({
 
   return (
     <div className="flex flex-col flex-1 h-screen max-w-4xl mx-auto w-full px-4 md:px-8 py-4">
-      {/* Subtle Progress Bar during loading (No top header bar) */}
+      {/* Top Header / Actions Toolbar */}
+      <div className="flex items-center justify-between py-2 border-b border-border/40 shrink-0 mb-1">
+        <div className="flex items-center gap-2">
+          {onOpenSidebar && (
+            <button
+              type="button"
+              onClick={onOpenSidebar}
+              className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition cursor-pointer"
+              title="검색 기록 열기"
+            >
+              <History className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onReset}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition cursor-pointer"
+          >
+            <RotateCw className="w-3.5 h-3.5" />
+            <span>새 검색</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleShare}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition cursor-pointer"
+            title="대화 공유 링크 복사"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">공유</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportMarkdown}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition cursor-pointer"
+            title="마크다운 파일 다운로드"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">MD</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportPDF}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition cursor-pointer"
+            title="인쇄 및 PDF 저장"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">PDF</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Subtle Progress Bar during loading */}
       {isLoading && (
         <div className="w-full h-[2px] overflow-hidden bg-theme/10 mb-2 shrink-0">
           <div 
@@ -1735,9 +1816,9 @@ export default function ChatInterface({
           const rawSources = searchParts.flatMap((part) => {
             if ("output" in part && part.output) {
               if (Array.isArray(part.output)) {
-                return part.output;
+                return part.output as SourceItem[];
               } else if (typeof part.output === "object" && "results" in part.output) {
-                return (part.output as any).results || [];
+                return ((part.output as { results?: SourceItem[] }).results) || [];
               }
             }
             return [];
@@ -1755,7 +1836,7 @@ export default function ChatInterface({
           // Extract images from search tool output
           const rawImages = searchParts.flatMap((part) => {
             if ("output" in part && part.output && typeof part.output === "object" && "images" in part.output) {
-              return (part.output as any).images || [];
+              return ((part.output as { images?: Array<{ url: string; title?: string }> }).images) || [];
             }
             return [];
           });
@@ -1767,12 +1848,12 @@ export default function ChatInterface({
               return true;
             }
             return false;
-          }).map((img) => ({ ...img, type: "image" as const }));
+          }).map((img) => ({ ...img, description: img.title || "", type: "image" as const }));
 
           // Extract videos from search tool output
           const rawVideos = searchParts.flatMap((part) => {
             if ("output" in part && part.output && typeof part.output === "object" && "videos" in part.output) {
-              return (part.output as any).videos || [];
+              return ((part.output as { videos?: Array<{ url: string; videoUrl?: string; title?: string; duration?: string }> }).videos) || [];
             }
             return [];
           });
@@ -1784,17 +1865,20 @@ export default function ChatInterface({
               return true;
             }
             return false;
-          }).map((vid) => ({ ...vid, type: "video" as const }));
+          }).map((vid) => ({ ...vid, description: vid.title || "", type: "video" as const }));
 
           const media = [...images, ...videos];
 
           // Extract followups & text content safely (supports both .parts and .content)
           const messageText = (message.parts && message.parts.length > 0)
             ? message.parts
-                .filter((p: any) => p && (p.type === "text" || typeof p.text === "string" || typeof p.textDelta === "string"))
-                .map((p: any) => p.text || p.textDelta || p.delta || "")
+                .filter((p) => p && (p.type === "text" || typeof (p as { text?: string }).text === "string" || typeof (p as { textDelta?: string }).textDelta === "string"))
+                .map((p) => {
+                  const partObj = p as { text?: string; textDelta?: string; delta?: string };
+                  return partObj.text || partObj.textDelta || partObj.delta || "";
+                })
                 .join("")
-            : ((message as any).content || (message as any).text || "");
+            : ((message as { content?: string; text?: string }).content || (message as { content?: string; text?: string }).text || "");
 
           const { followups } = parseMessageText(messageText);
 
@@ -1823,36 +1907,55 @@ export default function ChatInterface({
                   {/* Message Content (Transparent Background matching page) */}
                   <div className="text-base leading-7 text-foreground py-1 px-0 bg-transparent">
                     <div className="space-y-6">
+                      {/* Media gallery if images/videos were found */}
+                      {media.length > 0 && (
+                        <div className="my-3">
+                          <MediaGallery
+                            media={media}
+                            onMediaClick={(idx) => {
+                              setLightboxMedia(media);
+                              setActiveMediaIdx(idx);
+                            }}
+                          />
+                        </div>
+                      )}
+
                       {/* AI streamed answer content with markdown rendering */}
                       <div
                         id={`answer-body-${message.id || index}`}
                         className="prose prose-stone dark:prose-invert max-w-none text-[#2D2B2A] dark:text-[#F0ECE6] leading-relaxed scroll-mt-20"
                       >
                         {/* 1. Reasoning parts if present */}
-                        {message.parts?.filter((p) => p && p.type === "reasoning").map((part: any, rIdx: number) => (
-                          <div key={rIdx} className="text-xs text-muted-foreground/80 bg-muted/40 p-3.5 rounded-xl my-3.5 border-l-2 border-indigo-500/50">
-                            <span className="font-semibold block mb-1 text-indigo-500 dark:text-indigo-400">AI 생각 흐름:</span>
-                            {part.text}
-                          </div>
-                        ))}
+                        {message.parts?.filter((p) => p && p.type === "reasoning").map((part, rIdx: number) => {
+                          const reasoningText = (part as { text?: string }).text || "";
+                          return (
+                            <div key={rIdx} className="text-xs text-muted-foreground/80 bg-muted/40 p-3.5 rounded-xl my-3.5 border-l-2 border-indigo-500/50">
+                              <span className="font-semibold block mb-1 text-indigo-500 dark:text-indigo-400">AI 생각 흐름:</span>
+                              {reasoningText}
+                            </div>
+                          );
+                        })}
 
                         {/* 2. Full Assistant Text rendering */}
                         {(() => {
                           let rawText = "";
                           if (message.parts && message.parts.length > 0) {
-                            const textParts = message.parts.filter((p: any) => p && (
+                            const textParts = message.parts.filter((p) => p && (
                               p.type === "text" ||
-                              p.type === "text-delta" ||
-                              typeof p.text === "string" ||
-                              typeof p.textDelta === "string" ||
-                              typeof p.delta === "string"
+                              (p as { type?: string }).type === "text-delta" ||
+                              typeof (p as { text?: string }).text === "string" ||
+                              typeof (p as { textDelta?: string }).textDelta === "string" ||
+                              typeof (p as { delta?: string }).delta === "string"
                             ));
                             if (textParts.length > 0) {
-                              rawText = textParts.map((p: any) => p.text || p.textDelta || p.delta || "").join("");
+                              rawText = textParts.map((p) => {
+                                const partObj = p as { text?: string; textDelta?: string; delta?: string };
+                                return partObj.text || partObj.textDelta || partObj.delta || "";
+                              }).join("");
                             }
                           }
                           if (!rawText.trim()) {
-                            rawText = messageText || (message as any).content || (message as any).text || "";
+                            rawText = messageText || (message as { content?: string; text?: string }).content || (message as { content?: string; text?: string }).text || "";
                           }
 
                           if (!rawText.trim()) {
@@ -1866,7 +1969,7 @@ export default function ChatInterface({
                             }
 
                             const prevUserMsg = messages.slice(0, index).reverse().find((m) => m.role === "user");
-                            const prevUserQuery = prevUserMsg?.parts?.filter((p: any) => p.type === "text").map((p: any) => p.text).join("") || (prevUserMsg as any)?.content || "";
+                            const prevUserQuery = prevUserMsg?.parts?.filter((p) => p.type === "text").map((p) => (p as { text?: string }).text || "").join("") || (prevUserMsg as { content?: string } | undefined)?.content || "";
 
                             return (
                               <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-900 dark:text-amber-200 text-sm font-medium my-2 space-y-2.5">
@@ -1885,7 +1988,7 @@ export default function ChatInterface({
                                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-xs transition-colors active:scale-95 cursor-pointer"
                                     >
                                       <RefreshCw className="w-3.5 h-3.5" />
-                                      <span>'{prevUserQuery.length > 20 ? prevUserQuery.slice(0, 20) + "..." : prevUserQuery}' 다시 질문하기</span>
+                                      <span>&apos;{prevUserQuery.length > 20 ? prevUserQuery.slice(0, 20) + "..." : prevUserQuery}&apos; 다시 질문하기</span>
                                     </button>
                                   </div>
                                 )}

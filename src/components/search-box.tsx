@@ -1,8 +1,21 @@
 "use client";
 
-import React, { useRef, useEffect, useState, useMemo } from "react";
-import { Search, Globe, GraduationCap, Code, Users, Sparkles, Compass, Lightbulb, Brain, Link2, X, ChevronDown, Cpu, Zap, Bot, MessageSquare, Plus, Paperclip, Mic, AudioLines, Image as ImageIcon, Folder } from "lucide-react";
-import SearchTemplates from "@/components/search-templates";
+import React, { useRef, useState } from "react";
+import {
+  Globe,
+  Lightbulb,
+  X,
+  Cpu,
+  Zap,
+  Bot,
+  MessageSquare,
+  Plus,
+  Paperclip,
+  Mic,
+  AudioLines,
+  Image as ImageIcon,
+  Folder,
+} from "lucide-react";
 
 export interface AIModel {
   id: string;
@@ -11,7 +24,7 @@ export interface AIModel {
   badge: string;
   badgeColor: string;
   desc: string;
-  icon: any;
+  icon: React.ComponentType<{ className?: string }>;
 }
 
 export const AI_MODELS: AIModel[] = [
@@ -69,25 +82,11 @@ interface SearchBoxProps {
   setFocusMode: (mode: string) => void;
   isProMode: boolean;
   setIsProMode: (mode: boolean) => void;
-  isCopilotMode: boolean;
-  setIsCopilotMode: (mode: boolean) => void;
-  selectedModel: string;
-  setSelectedModel: (modelId: string) => void;
+  isCopilotMode?: boolean;
+  setIsCopilotMode?: (mode: boolean) => void;
+  selectedModel?: string;
+  setSelectedModel?: (modelId: string) => void;
 }
-
-const SUGGESTIONS = [
-  { text: "Next.js 15 App Router의 주요 변경점", icon: Sparkles },
-  { text: "https://wikipedia.org/wiki/Artificial_intelligence 이 문서 요약하고 최신 소식 비교해줘", icon: Globe },
-  { text: "양자 컴퓨터의 동작 원리 쉽게 설명해줘", icon: Compass },
-  { text: "개발 생산성을 높여주는 최고의 AI 도구들", icon: Lightbulb },
-];
-
-const FOCUS_MODES = [
-  { id: "all", label: "전체 웹", icon: Globe, desc: "모든 웹사이트 검색" },
-  { id: "academic", label: "학술 자료", icon: GraduationCap, desc: "논문, 학계 자료 및 위키백과 검색" },
-  { id: "code", label: "코드/개발", icon: Code, desc: "GitHub, StackOverflow 등 개발 기술 사이트 검색" },
-  { id: "social", label: "소셜/유튜브", icon: Users, desc: "Reddit, 유튜브 등 소셜 커뮤니티 검색" },
-];
 
 export default function SearchBox({
   onSearch,
@@ -96,38 +95,17 @@ export default function SearchBox({
   setFocusMode,
   isProMode,
   setIsProMode,
-  isCopilotMode,
-  setIsCopilotMode,
-  selectedModel,
-  setSelectedModel,
 }: SearchBoxProps) {
   const [query, setQuery] = useState("");
-  const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isImageGen, setIsImageGen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const modelMenuRef = useRef<HTMLDivElement>(null);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       setSelectedFile(e.target.files[0]);
     }
   };
-
-  const activeModelObj = useMemo(() => {
-    return AI_MODELS.find((m) => m.id === selectedModel) || AI_MODELS[0];
-  }, [selectedModel]);
-
-  // Close dropdown on click outside
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
-        setIsModelMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
 
   const handleAddUrlPrompt = () => {
     const inputUrl = prompt("실시간으로 본문을 분석할 웹페이지 URL(예: https://...)을 입력하세요:");

@@ -27,7 +27,7 @@ export interface SearchTemplate {
   badgeColor: string;
   recommendedFocus: "all" | "code" | "academic" | "social";
   recommendedPro: boolean;
-  icon: any;
+  icon: React.ComponentType<{ className?: string }>;
 }
 
 export const TEMPLATE_CATEGORIES = [

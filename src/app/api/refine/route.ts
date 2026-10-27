@@ -88,10 +88,11 @@ JSON 스키마:
     return new Response(JSON.stringify(fallbackData), {
       headers: { "Content-Type": "application/json; charset=utf-8" },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("API Refine route error:", error);
+    const message = error instanceof Error ? error.message : "Internal Server Error";
     return new Response(
-      JSON.stringify({ error: error.message || "Internal Server Error" }),
+      JSON.stringify({ error: message }),
       { status: 500, headers: { "Content-Type": "application/json" } }
     );
   }

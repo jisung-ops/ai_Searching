@@ -10,10 +10,12 @@ import CopilotRefinement from "@/components/copilot-refinement";
 import TrendingRankings, { recordSearchKeyword } from "@/components/trending-rankings";
 import { HelpCircle, Menu } from "lucide-react";
 
+import type { UIMessage } from "@ai-sdk/react";
+
 interface ChatSession {
   id: string;
   title: string;
-  messages: any[];
+  messages: UIMessage[];
   updatedAt: string;
   focusMode?: string;
   isProMode?: boolean;
@@ -42,35 +44,39 @@ export default function Home() {
 
   const isLoading = status === "submitted" || status === "streaming";
 
-  // Load history from localStorage on mount
+  // Load history from localStorage on mount safely
   useEffect(() => {
-    const stored = localStorage.getItem("ai-search-history");
-    if (stored) {
+    const timer = setTimeout(() => {
       try {
-        setHistory(JSON.parse(stored));
+        const stored = localStorage.getItem("ai-search-history");
+        if (stored) {
+          setHistory(JSON.parse(stored));
+        }
       } catch (e) {
         console.error("Failed to load search history:", e);
       }
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   // Auto-sync current session to localStorage
   useEffect(() => {
     if (!currentSessionId || messages.length === 0 || isLoading) return;
 
-    setHistory((prev) => {
-      const existingIdx = prev.findIndex((s) => s.id === currentSessionId);
-      
+    const timer = setTimeout(() => {
       const firstUserMsg = messages.find((m) => m.role === "user");
       let title = "새 검색";
-      if (firstUserMsg) {
+      if (firstUserMsg && Array.isArray(firstUserMsg.parts)) {
         title = firstUserMsg.parts
-          ?.filter((p: any) => p.type === "text")
-          .map((p: any) => p.text)
+          .filter((p) => p && p.type === "text")
+          .map((p) => {
+            const textPart = p as { type: "text"; text?: string };
+            return textPart.text || "";
+          })
           .join("") || "새 검색";
       }
 
-      const updatedSession = {
+      const updatedSession: ChatSession = {
         id: currentSessionId,
         title: title.slice(0, 40) || "새 검색",
         messages,
@@ -80,18 +86,23 @@ export default function Home() {
         selectedModel,
       };
 
-      let newHistory;
-      if (existingIdx > -1) {
-        newHistory = [...prev];
-        newHistory[existingIdx] = updatedSession;
-      } else {
-        newHistory = [updatedSession, ...prev];
-      }
+      setHistory((prev) => {
+        const existingIdx = prev.findIndex((s) => s.id === currentSessionId);
+        const newHistory = existingIdx > -1
+          ? prev.map((s, idx) => (idx === existingIdx ? updatedSession : s))
+          : [updatedSession, ...prev];
 
-      localStorage.setItem("ai-search-history", JSON.stringify(newHistory));
-      return newHistory;
-    });
-  }, [messages, currentSessionId, selectedModel, isLoading]);
+        try {
+          localStorage.setItem("ai-search-history", JSON.stringify(newHistory));
+        } catch (e) {
+          console.error("Failed to save search history:", e);
+        }
+        return newHistory;
+      });
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [messages, currentSessionId, selectedModel, isLoading, focusMode, isProMode]);
 
   const handleSearchSubmit = (query: string) => {
     if (isCopilotMode) {

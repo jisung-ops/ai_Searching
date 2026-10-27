@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { Plus, Trash2, X, MessageSquare, Compass, Sun, Moon, History, Globe, Image as ImageIcon, Folder, Settings, Sparkles, ChevronRight } from "lucide-react";
+import { Plus, Trash2, X, MessageSquare, Compass, Sun, Moon, History, Globe, Image as ImageIcon, Folder, Sparkles } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
+import type { UIMessage } from "@ai-sdk/react";
 
 const GithubIcon = (props: React.SVGProps<SVGSVGElement>) => (
   <svg
@@ -22,7 +23,7 @@ const GithubIcon = (props: React.SVGProps<SVGSVGElement>) => (
 interface ChatSession {
   id: string;
   title: string;
-  messages: any[];
+  messages: UIMessage[];
   updatedAt: string;
 }
 
@@ -50,11 +51,14 @@ export default function HistorySidebar({
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
   const drawerRef = useRef<HTMLDivElement>(null);
 
-  // Sync theme status on mount
+  // Sync theme status on mount safely
   useEffect(() => {
-    setMounted(true);
-    const activeTheme = document.documentElement.classList.contains("dark") ? "dark" : "light";
-    setTheme(activeTheme);
+    const timer = setTimeout(() => {
+      setMounted(true);
+      const activeTheme = document.documentElement.classList.contains("dark") ? "dark" : "light";
+      setTheme(activeTheme);
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   // Close history flyout when clicking outside

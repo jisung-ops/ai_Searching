@@ -1,4 +1,4 @@
-import { ClusteredKeyword, RankDelta, SearchEvent, TimePeriod, TrendCategory } from "./types";
+import { ClusteredKeyword, RankDelta, TimePeriod, TrendCategory } from "./types";
 import { normalizeQuery, findMatchingCluster } from "./normalization";
 import { calculateAggregateScore } from "./scoring";
 
@@ -19,7 +19,6 @@ interface TopicData {
 function createInitialSeedData(): Map<string, TopicData> {
   const now = Date.now();
   const minute = 60 * 1000;
-  const hour = 60 * minute;
 
   const seedConfigs: {
     canonical: string;
