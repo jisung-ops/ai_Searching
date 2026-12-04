@@ -1,6 +1,7 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { smoothStream, streamText, tool, stepCountIs, createUIMessageStreamResponse } from "ai";
 import { z } from "zod";
+import { assertSafeUrl, safeFetchText, UnsafeUrlError } from "@/lib/security/safe-fetch";
 
 interface ClientMessagePart {
   type?: string;
@@ -31,31 +32,31 @@ interface TavilyRawImage {
 // API Route limits configuration
 export const maxDuration = 30;
 
+// 한 질문에서 서버가 직접 가져올 최대 URL 개수 (과도한 외부 요청 방지)
+const MAX_SCRAPE_URLS = 3;
+
 // Helper to extract URLs from user text
 function extractUrls(text: string): string[] {
   const urlRegex = /(https?:\/\/[^\s<">]+)/g;
   const matches = text.match(urlRegex) || [];
-  return Array.from(new Set(matches));
+  return Array.from(new Set(matches)).slice(0, MAX_SCRAPE_URLS);
 }
 
-// Helper to fetch webpage title & body text content safely
+// Helper to fetch webpage title & body text content safely (SSRF 방어 적용)
 async function fetchUrlContent(url: string): Promise<{ title: string; content: string; site: string }> {
   try {
-    const parsedUrl = new URL(url);
+    const parsedUrl = assertSafeUrl(url);
     const site = parsedUrl.hostname.replace(/^www\./, '');
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000); // 6 sec timeout
-
-    const res = await fetch(url, {
-      signal: controller.signal,
+    const res = await safeFetchText(url, {
+      timeoutMs: 6000,
+      maxBytes: 1024 * 1024, // 최대 1MB까지만 읽음
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
       },
     });
-    clearTimeout(timeoutId);
 
     if (!res.ok) {
       return {
@@ -65,7 +66,15 @@ async function fetchUrlContent(url: string): Promise<{ title: string; content: s
       };
     }
 
-    const html = await res.text();
+    if (res.contentType && !/text\/|html|xml/i.test(res.contentType)) {
+      return {
+        title: `${site} 파일`,
+        content: `지정된 URL (${url})은 텍스트 웹페이지가 아닌 파일(${res.contentType})이라 본문을 분석하지 않았습니다.`,
+        site,
+      };
+    }
+
+    const html = res.body;
 
     // Extract title
     const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
@@ -93,6 +102,14 @@ async function fetchUrlContent(url: string): Promise<{ title: string; content: s
       site,
     };
   } catch (err: unknown) {
+    if (err instanceof UnsafeUrlError) {
+      console.warn(`[SSRF 차단] ${url}: ${err.message}`);
+      return {
+        title: "차단된 URL",
+        content: `보안 정책에 따라 지정된 URL (${url})에는 접속하지 않았습니다. 사유: ${err.message} 이 URL의 내용은 분석할 수 없다고 사용자에게 안내하십시오.`,
+        site: "blocked",
+      };
+    }
     const errMsg = err instanceof Error ? err.message : String(err);
     console.error(`Failed to fetch URL content for ${url}:`, errMsg);
     try {

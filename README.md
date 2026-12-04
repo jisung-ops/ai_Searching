@@ -33,6 +33,12 @@ Next.js, TypeScript, Tailwind CSS, Vercel AI SDK를 활용해 만든 Perplexity 
   * **인터랙티브 라이트박스**: 자동 슬라이드쇼(3초 간격), 이미지 확대/축소(Zoom In/Out, 50%~300%), 회전(90도 단위), 상세정보 패널(Glassmorphism Sidebar), 하단 가로 스크롤 썸네일 스트립(Thumbnail strip) 조작, 개별 미디어 다운로드, 개별 링크 복사 및 Web Share API 기반 공유 기능을 지원합니다.
 * **인터랙티브 데이터 시각화 차트 (Interactive Data Charts)**: AI 답변 스트리밍 중 ` ```chart ` 코드블록 형식의 JSON 데이터를 감지하여, 이를 실시간 반응형 인터랙티브 차트(막대, 꺾은선, 영역, 도넛)로 자동 변환 렌더링합니다. 개별 계열 활성/비활성 토글 범례, 마우스 움직임에 반응하는 정교한 호버 툴팁, 도넛 슬라이스 돌출 애니메이션 효과 등이 내장되어 있습니다.
 * **목적별 맞춤 검색 템플릿 (Search Templates)**: 개발/코딩, 비즈니스/시장 분석, 학술/연구, 여행/라이프스타일 등 5가지 핵심 카테고리별로 최적화된 프롬프트 카드 템플릿을 제공합니다. 템플릿 선택 시 해당 검색어 입력뿐만 아니라 최적의 검색 포커스 모드(학술, 코드 등)와 프로/심층 탐구 모드(Pro Mode)가 자동으로 스마트하게 사전 설정(Preset)되어 고품질 검색 결과를 유도합니다.
+* **URL 직접 분석 시 SSRF 방어 (`src/lib/security/safe-fetch.ts`)**: 질문에 포함된 URL을 서버가 대신 가져올 때, 공격자가 서버 내부망이나 클라우드 메타데이터에 접근하지 못하도록 막습니다.
+  * `http`/`https` 프로토콜과 기본 포트(80/443)만 허용하고, 인증 정보가 들어간 URL은 거부합니다.
+  * 사설망(10/8, 172.16/12, 192.168/16), 루프백, 링크로컬(169.254.169.254 메타데이터), CGNAT, 멀티캐스트, IPv6 ULA/링크로컬, IPv4-mapped IPv6 등 비공개 대역을 차단합니다.
+  * 소켓 연결 직전의 DNS 조회 결과를 검사해서, 검사 시점과 접속 시점의 IP가 다른 DNS 리바인딩 공격도 막습니다.
+  * 리다이렉트는 자동으로 따라가지 않고 단계마다 다시 검증합니다(최대 3회). 응답은 1MB, 6초까지만 받고, 한 질문당 URL은 최대 3개까지만 가져옵니다.
+  * 차단된 URL은 서버 로그에 `[SSRF 차단]`으로 기록되고, AI는 해당 URL을 분석할 수 없다고 안내합니다.
 
 ---
 
@@ -63,6 +69,13 @@ src/
     ├── interactive-chart.tsx  # [NEW] SVG & Framer Motion 기반 반응형 인터랙티브 차트 컴포넌트
     ├── search-box.tsx         # 초기 검색어 입력 폼 컴포넌트
     └── search-path-graph.tsx  # [NEW] 프로 모드 탐색 경로 시각화 노드 그래프 컴포넌트 (SVG & HTML 융합형 인터랙티브 그래프)
+└── lib/
+    └── security/
+        └── safe-fetch.ts      # [NEW] SSRF 방어 외부 URL 수집 유틸리티 (IP 차단, DNS 리바인딩 방어, 리다이렉트 재검증)
+tests/
+└── safe-fetch.test.mjs        # [NEW] SSRF 방어 단위/통합 테스트 (node:test)
+scripts/
+└── smoke-test.mjs             # [NEW] 실서버 API 스모크 테스트
 ```
 
 ---
@@ -96,3 +109,13 @@ $env:PATH += ";C:\Program Files\nodejs" ; npm.cmd run dev
 ```bash
 $env:PATH += ";C:\Program Files\nodejs" ; npm.cmd run build
 ```
+
+### 5. 테스트 및 검증
+| 명령어 | 설명 |
+|---|---|
+| `npm test` | 단위 테스트 실행 (`tests/*.test.mjs`, Node 24 내장 `node:test` 사용, 별도 설치 불필요) |
+| `npm run typecheck` | TypeScript 타입 검사 |
+| `npm run verify` | 린트 → 타입 검사 → 단위 테스트 → 프로덕션 빌드를 한 번에 실행 |
+| `npm run smoke` | 실행 중인 서버(`npx next start -p 3100`)의 API를 실제로 호출하는 스모크 테스트. `SMOKE_CHAT=1`을 주면 AI 비용이 드는 `/api/chat` 검사까지 실행 |
+
+Claude Code를 사용할 경우 `.claude/skills/verify-and-test` 스킬이 작업이 끝날 때마다 위 검증 절차(테스트 추가 → `verify` → 스모크 테스트 → 실패 시 셀프 픽스)를 자동으로 수행합니다.
