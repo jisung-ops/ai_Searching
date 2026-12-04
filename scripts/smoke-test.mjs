@@ -67,6 +67,58 @@ await check("POST /api/trending 1글자 검색어 거부(400)", async () => {
   expect(res.status === 400, `HTTP ${res.status} (400 기대)`);
 });
 
+async function postTrending(body, raw = false) {
+  return fetch(`${BASE}/api/trending`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: raw ? body : JSON.stringify(body),
+  });
+}
+
+await check("GET /api/trending 잘못된 period 거부(400)", async () => {
+  const res = await fetch(`${BASE}/api/trending?period=999d`);
+  expect(res.status === 400, `HTTP ${res.status} (400 기대)`);
+});
+
+await check("GET /api/trending 잘못된 category 거부(400)", async () => {
+  const res = await fetch(`${BASE}/api/trending?category=evil`);
+  expect(res.status === 400, `HTTP ${res.status} (400 기대)`);
+});
+
+await check("POST /api/trending 허용되지 않은 category 거부(400)", async () => {
+  const res = await postTrending({ query: "정상 검색어", category: "hack" });
+  expect(res.status === 400, `HTTP ${res.status} (400 기대)`);
+});
+
+await check("POST /api/trending 80자 초과 검색어 거부(400)", async () => {
+  const res = await postTrending({ query: "가".repeat(81) });
+  expect(res.status === 400, `HTTP ${res.status} (400 기대)`);
+});
+
+await check("POST /api/trending 숫자 query 거부(400)", async () => {
+  const res = await postTrending({ query: 12345 });
+  expect(res.status === 400, `HTTP ${res.status} (400 기대)`);
+});
+
+await check("POST /api/trending 깨진 JSON 거부(400)", async () => {
+  const res = await postTrending("{not json", true);
+  expect(res.status === 400, `HTTP ${res.status} (400 기대)`);
+});
+
+await check("POST /api/trending 2KB 초과 본문 거부(413)", async () => {
+  const res = await postTrending({ query: "정상", pad: "x".repeat(5000) });
+  expect(res.status === 413, `HTTP ${res.status} (413 기대)`);
+});
+
+await check("DELETE /api/trending 제거됨(405)", async () => {
+  const res = await fetch(`${BASE}/api/trending`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reset: true }),
+  });
+  expect(res.status === 405, `HTTP ${res.status} (405 기대)`);
+});
+
 // ── 질문 구체화 API ─────────────────────────────────────
 await check("POST /api/refine 빈 질문 거부(400)", async () => {
   const res = await fetch(`${BASE}/api/refine`, {

@@ -1,4 +1,4 @@
-import { ClusteredKeyword, RankDelta, TimePeriod, TrendCategory } from "./types";
+import type { ClusteredKeyword, RankDelta, TimePeriod, TrendCategory } from "./types";
 import { normalizeQuery, findMatchingCluster } from "./normalization";
 import { calculateAggregateScore } from "./scoring";
 
@@ -188,10 +188,16 @@ function createInitialSeedData(): Map<string, TopicData> {
   return map;
 }
 
+/** 메모리 보호용 상한값 */
+export const MAX_TOPICS = 300; // 보관할 최대 토픽(클러스터) 수
+export const MAX_RELATED_QUERIES = 20; // 토픽당 보관할 연관 검색어 수
+export const MAX_TIMESTAMPS = 500; // 토픽당 보관할 검색 이벤트 수
+export const RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 가장 긴 조회 기간(7d)보다 오래된 이벤트는 버림
+
 /**
  * 인메모리 싱글톤 스토어 (서버리스 런타임 캐시)
  */
-class TrendingStore {
+export class TrendingStore {
   private topics: Map<string, TopicData>;
   private isRedisConfigured: boolean;
 
@@ -223,10 +229,13 @@ class TrendingStore {
 
     if (matched) {
       topic = this.topics.get(matched.normalizedKey)!;
-      topic.relatedQueries.add(cleanQuery);
+      if (topic.relatedQueries.size < MAX_RELATED_QUERIES) {
+        topic.relatedQueries.add(cleanQuery);
+      }
       topic.timestamps.unshift(now);
     } else {
-      // 새로운 클러스터 생성
+      // 새로운 클러스터 생성 (상한 도달 시 가장 오래 검색되지 않은 토픽부터 제거)
+      this.evictIfFull(now);
       const normalizedKey = normalizeQuery(cleanQuery);
       topic = {
         canonicalKeyword: cleanQuery,
@@ -239,10 +248,9 @@ class TrendingStore {
       this.topics.set(normalizedKey, topic);
     }
 
-    // 최대 500개 타임스탬프까지만 보관 (메모리 최적화)
-    if (topic.timestamps.length > 500) {
-      topic.timestamps = topic.timestamps.slice(0, 500);
-    }
+    // 보관 기간이 지난 이벤트 제거 + 최대 개수까지만 보관 (메모리 최적화)
+    const cutoff = now - RETENTION_MS;
+    topic.timestamps = topic.timestamps.filter((ts) => ts >= cutoff).slice(0, MAX_TIMESTAMPS);
 
     const { trendingScore, velocityScore, status } = calculateAggregateScore(
       topic.timestamps,
@@ -413,18 +421,35 @@ class TrendingStore {
     };
   }
 
-  /**
-   * 특정 키워드 삭제 (관리자 기능)
-   */
-  public deleteKeyword(normalizedKey: string): boolean {
-    return this.topics.delete(normalizedKey);
+  /** 현재 보관 중인 토픽 수 */
+  public get size(): number {
+    return this.topics.size;
   }
 
   /**
-   * 초기화
+   * 토픽 수가 상한에 도달했으면 공간을 확보한다.
+   * 1) 보관 기간 내 검색 이벤트가 하나도 없는 토픽을 모두 제거
+   * 2) 그래도 가득 차 있으면 마지막 검색 시각이 가장 오래된 토픽 1개 제거
    */
-  public resetToDefault(): void {
-    this.topics = createInitialSeedData();
+  private evictIfFull(now: number): void {
+    if (this.topics.size < MAX_TOPICS) return;
+
+    const cutoff = now - RETENTION_MS;
+    for (const [key, t] of this.topics) {
+      if ((t.timestamps[0] ?? 0) < cutoff) this.topics.delete(key);
+    }
+    if (this.topics.size < MAX_TOPICS) return;
+
+    let oldestKey: string | null = null;
+    let oldestTs = Infinity;
+    for (const [key, t] of this.topics) {
+      const last = t.timestamps[0] ?? 0;
+      if (last < oldestTs) {
+        oldestTs = last;
+        oldestKey = key;
+      }
+    }
+    if (oldestKey !== null) this.topics.delete(oldestKey);
   }
 }
 

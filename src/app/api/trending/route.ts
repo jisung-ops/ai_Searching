@@ -1,18 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { trendingStore } from "@/lib/trending/store";
-import { TimePeriod, TrendCategory, TrendingResponse } from "@/lib/trending/types";
+import { TrendingResponse } from "@/lib/trending/types";
+import { MAX_BODY_BYTES, parseFilterCategory, parsePeriod, parseRecordBody } from "@/lib/trending/validation";
+
+// 참고: 랭킹 삭제/초기화(DELETE) 엔드포인트는 인증 없이 누구나 호출할 수 있어 제거했습니다.
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const period = (searchParams.get("period") as TimePeriod) || "24h";
-    const category = (searchParams.get("category") as TrendCategory) || "all";
+    const period = parsePeriod(searchParams.get("period"));
+    if (!period.ok) return NextResponse.json({ error: period.error }, { status: 400 });
+    const category = parseFilterCategory(searchParams.get("category"));
+    if (!category.ok) return NextResponse.json({ error: category.error }, { status: 400 });
 
-    const { items, totalQueriesTracked, infraMode } = trendingStore.getTrending(period, category);
+    const { items, totalQueriesTracked, infraMode } = trendingStore.getTrending(period.value, category.value);
 
     const response: TrendingResponse = {
-      period,
-      category,
+      period: period.value,
+      category: category.value,
       totalQueriesTracked,
       items,
       engineInfo: {
@@ -40,17 +45,29 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { query, category = "trend" } = body;
-
-    if (!query || typeof query !== "string" || query.trim().length < 2) {
-      return NextResponse.json(
-        { error: "Query must be at least 2 characters long" },
-        { status: 400 }
-      );
+    // 과도하게 큰 요청 본문 차단
+    const declaredLength = Number(request.headers.get("content-length") || 0);
+    if (declaredLength > MAX_BODY_BYTES) {
+      return NextResponse.json({ error: "요청 본문이 너무 큽니다." }, { status: 413 });
+    }
+    const raw = await request.text();
+    if (Buffer.byteLength(raw) > MAX_BODY_BYTES) {
+      return NextResponse.json({ error: "요청 본문이 너무 큽니다." }, { status: 413 });
     }
 
-    const recorded = trendingStore.recordQuery(query, category);
+    let body: unknown;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return NextResponse.json({ error: "올바른 JSON 형식이 아닙니다." }, { status: 400 });
+    }
+
+    const parsed = parseRecordBody(body);
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
+    }
+
+    const recorded = trendingStore.recordQuery(parsed.value.query, parsed.value.category);
 
     return NextResponse.json({
       success: true,
@@ -60,31 +77,6 @@ export async function POST(request: NextRequest) {
     console.error("POST /api/trending error:", error);
     return NextResponse.json(
       { error: "Failed to record search query" },
-      { status: 500 }
-    );
-  }
-}
-
-export async function DELETE(request: NextRequest) {
-  try {
-    const body = await request.json();
-    const { key, reset } = body;
-
-    if (reset) {
-      trendingStore.resetToDefault();
-      return NextResponse.json({ success: true, message: "Rankings reset to default" });
-    }
-
-    if (key) {
-      const deleted = trendingStore.deleteKeyword(key);
-      return NextResponse.json({ success: deleted });
-    }
-
-    return NextResponse.json({ error: "Missing key or reset flag" }, { status: 400 });
-  } catch (error) {
-    console.error("DELETE /api/trending error:", error);
-    return NextResponse.json(
-      { error: "Failed to delete keyword" },
       { status: 500 }
     );
   }

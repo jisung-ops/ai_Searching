@@ -39,6 +39,11 @@ Next.js, TypeScript, Tailwind CSS, Vercel AI SDK를 활용해 만든 Perplexity 
   * 소켓 연결 직전의 DNS 조회 결과를 검사해서, 검사 시점과 접속 시점의 IP가 다른 DNS 리바인딩 공격도 막습니다.
   * 리다이렉트는 자동으로 따라가지 않고 단계마다 다시 검증합니다(최대 3회). 응답은 1MB, 6초까지만 받고, 한 질문당 URL은 최대 3개까지만 가져옵니다.
   * 차단된 URL은 서버 로그에 `[SSRF 차단]`으로 기록되고, AI는 해당 URL을 분석할 수 없다고 안내합니다.
+* **실시간 랭킹 API 입력 검증 및 메모리 보호 (`src/lib/trending/validation.ts`)**:
+  * 인증 없이 누구나 랭킹을 삭제·초기화할 수 있던 `DELETE /api/trending` 엔드포인트를 제거했습니다. 지금은 호출하면 `405`가 반환됩니다.
+  * `POST /api/trending`: 검색어는 문자열만 받고, 제어문자·제로폭 문자를 제거한 뒤 2~80자인지 검사합니다(이모지는 1자로 계산). 카테고리는 `ai`, `code`, `business`, `academic`, `trend`만 허용하며, 생략하면 `trend`가 됩니다. 요청 본문이 2KB를 넘으면 `413`, JSON이 깨졌으면 `400`을 반환합니다.
+  * `GET /api/trending`: `period`(`1h`/`24h`/`7d`)와 `category` 값이 허용 목록에 없으면 `400`을 반환합니다.
+  * 인메모리 스토어 상한: 토픽 최대 300개, 토픽당 연관 검색어 20개, 검색 이벤트 500개까지 보관합니다. 7일이 지난 이벤트는 버립니다. 상한에 도달하면 먼저 7일 넘게 검색되지 않은 토픽을 정리하고, 그래도 가득 차 있으면 가장 오래전에 검색된 토픽 1개를 교체합니다.
 
 ---
 
@@ -70,10 +75,18 @@ src/
     ├── search-box.tsx         # 초기 검색어 입력 폼 컴포넌트
     └── search-path-graph.tsx  # [NEW] 프로 모드 탐색 경로 시각화 노드 그래프 컴포넌트 (SVG & HTML 융합형 인터랙티브 그래프)
 └── lib/
-    └── security/
-        └── safe-fetch.ts      # [NEW] SSRF 방어 외부 URL 수집 유틸리티 (IP 차단, DNS 리바인딩 방어, 리다이렉트 재검증)
+    ├── security/
+    │   └── safe-fetch.ts      # [NEW] SSRF 방어 외부 URL 수집 유틸리티 (IP 차단, DNS 리바인딩 방어, 리다이렉트 재검증)
+    └── trending/
+        ├── store.ts           # 실시간 랭킹 인메모리 스토어 (토픽·이벤트 수 상한 포함)
+        ├── scoring.ts         # 시간 감쇠 스코어 계산
+        ├── normalization.ts   # 검색어 정규화 및 유사 클러스터 매칭
+        ├── validation.ts      # [NEW] 랭킹 API 요청 입력 검증
+        └── types.ts           # 랭킹 타입 정의
 tests/
-└── safe-fetch.test.mjs        # [NEW] SSRF 방어 단위/통합 테스트 (node:test)
+├── setup/resolve-ts.mjs       # [NEW] 테스트용 모듈 해석 훅 (확장자 없는 import, @/ 별칭 지원)
+├── safe-fetch.test.mjs        # [NEW] SSRF 방어 단위/통합 테스트 (node:test)
+└── trending.test.mjs          # [NEW] 랭킹 API 입력 검증 및 스토어 메모리 상한 테스트
 scripts/
 └── smoke-test.mjs             # [NEW] 실서버 API 스모크 테스트
 ```

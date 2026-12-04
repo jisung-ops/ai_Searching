@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"tests/**/*.test.mjs\"",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./tests/setup/resolve-ts.mjs --test \"tests/**/*.test.mjs\"",
     "smoke": "node scripts/smoke-test.mjs",
     "verify": "npm run lint && npm run typecheck && npm test && npm run build"
   },

@@ -1,4 +1,4 @@
-import { TimePeriod } from "./types";
+import type { TimePeriod } from "./types";
 
 /**
  * 시간 감쇠(Time-decay) 가중치 산출 파라미터
