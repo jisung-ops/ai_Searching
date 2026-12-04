@@ -119,14 +119,9 @@ await check("DELETE /api/trending 제거됨(405)", async () => {
   expect(res.status === 405, `HTTP ${res.status} (405 기대)`);
 });
 
-// ── 질문 구체화 API ─────────────────────────────────────
-await check("POST /api/refine 빈 질문 거부(400)", async () => {
-  const res = await fetch(`${BASE}/api/refine`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query: "" }),
-  });
-  expect(res.status === 400, `HTTP ${res.status} (400 기대)`);
+await check("/api/refine 삭제됨(404)", async () => {
+  const res = await fetch(`${BASE}/api/refine`, { method: "POST", body: "{}" });
+  expect(res.status === 404, `HTTP ${res.status} (404 기대)`);
 });
 
 // ── 채팅 API (AI 비용 발생, 선택 실행) ──────────────────

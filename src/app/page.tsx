@@ -6,7 +6,6 @@ import { AnimatePresence, motion } from "framer-motion";
 import SearchBox from "@/components/search-box";
 import ChatInterface from "@/components/chat-interface";
 import HistorySidebar from "@/components/history-sidebar";
-import CopilotRefinement from "@/components/copilot-refinement";
 import TrendingRankings, { recordSearchKeyword } from "@/components/trending-rankings";
 import { HelpCircle, Menu } from "lucide-react";
 
@@ -19,7 +18,6 @@ interface ChatSession {
   updatedAt: string;
   focusMode?: string;
   isProMode?: boolean;
-  selectedModel?: string;
 }
 
 export default function Home() {
@@ -30,11 +28,7 @@ export default function Home() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [focusMode, setFocusMode] = useState<string>("all");
   const [isProMode, setIsProMode] = useState<boolean>(false);
-  const [selectedModel, setSelectedModel] = useState<string>("gemini-flash-lite-latest");
-  const [isCopilotMode, setIsCopilotMode] = useState<boolean>(false);
-  const [isRefining, setIsRefining] = useState<boolean>(false);
-  const [pendingQuery, setPendingQuery] = useState<string>("");
-  
+
   const {
     messages,
     status,
@@ -83,7 +77,6 @@ export default function Home() {
         updatedAt: new Date().toISOString(),
         focusMode,
         isProMode,
-        selectedModel,
       };
 
       setHistory((prev) => {
@@ -102,35 +95,16 @@ export default function Home() {
     }, 0);
 
     return () => clearTimeout(timer);
-  }, [messages, currentSessionId, selectedModel, isLoading, focusMode, isProMode]);
+  }, [messages, currentSessionId, isLoading, focusMode, isProMode]);
 
-  const handleSearchSubmit = (query: string) => {
-    if (isCopilotMode) {
-      setPendingQuery(query);
-      setIsRefining(true);
-    } else {
-      executeSearch(query);
-    }
-  };
-
-  const executeSearch = (searchQuery: string) => {
+  const handleSearchSubmit = (searchQuery: string) => {
     const newSessionId = Date.now().toString();
     setCurrentSessionId(newSessionId);
     setIsSearched(true);
     // 실시간 검색어 랭킹에 검색 이벤트 기록 (비동기)
     const category = focusMode === "code" ? "code" : focusMode === "academic" ? "academic" : "trend";
     recordSearchKeyword(searchQuery, category);
-    sendMessage({ text: searchQuery }, { body: { focusMode, isProMode, selectedModel } });
-  };
-
-  const handleRefineComplete = (refinedQuery: string) => {
-    setIsRefining(false);
-    executeSearch(refinedQuery);
-  };
-
-  const handleRefineCancel = () => {
-    setIsRefining(false);
-    setPendingQuery("");
+    sendMessage({ text: searchQuery }, { body: { focusMode, isProMode } });
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -149,7 +123,7 @@ export default function Home() {
     const category = focusMode === "code" ? "code" : focusMode === "academic" ? "academic" : "trend";
     recordSearchKeyword(query, category);
 
-    sendMessage({ text: query }, { body: { focusMode, isProMode, selectedModel } });
+    sendMessage({ text: query }, { body: { focusMode, isProMode } });
     setInput("");
   };
 
@@ -163,7 +137,7 @@ export default function Home() {
     const category = focusMode === "code" ? "code" : focusMode === "academic" ? "academic" : "trend";
     recordSearchKeyword(question, category);
 
-    sendMessage({ text: question }, { body: { focusMode, isProMode, selectedModel } });
+    sendMessage({ text: question }, { body: { focusMode, isProMode } });
   };
 
   const handleNewSearch = () => {
@@ -174,9 +148,6 @@ export default function Home() {
     setIsSidebarOpen(false);
     setFocusMode("all");
     setIsProMode(false);
-    setIsCopilotMode(false);
-    setIsRefining(false);
-    setPendingQuery("");
   };
 
   const handleSelectSession = (id: string) => {
@@ -195,9 +166,6 @@ export default function Home() {
         setIsProMode(session.isProMode);
       } else {
         setIsProMode(false);
-      }
-      if (session.selectedModel) {
-        setSelectedModel(session.selectedModel);
       }
     }
   };
@@ -254,24 +222,6 @@ export default function Home() {
 
           <AnimatePresence mode="wait">
             {!isSearched ? (
-              isRefining ? (
-                /* Copilot Refinement View */
-                <motion.div
-                  key="refinement-mode"
-                  initial={{ opacity: 0, y: 15 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -15 }}
-                  transition={{ duration: 0.35, ease: "easeInOut" }}
-                  className="flex-1 flex flex-col items-center justify-center py-10"
-                >
-                  <CopilotRefinement
-                    query={pendingQuery}
-                    focusMode={focusMode}
-                    onRefineComplete={handleRefineComplete}
-                    onCancel={handleRefineCancel}
-                  />
-                </motion.div>
-              ) : (
                 /* Centered Search View (Initial State) */
                 <motion.div
                   key="search-mode"
@@ -288,10 +238,6 @@ export default function Home() {
                     setFocusMode={setFocusMode}
                     isProMode={isProMode}
                     setIsProMode={setIsProMode}
-                    isCopilotMode={isCopilotMode}
-                    setIsCopilotMode={setIsCopilotMode}
-                    selectedModel={selectedModel}
-                    setSelectedModel={setSelectedModel}
                   />
 
                   {/* 실시간 인기 검색어 & 스마트 AI 트렌딩 랭킹 */}
@@ -303,7 +249,6 @@ export default function Home() {
                     <span>AI Searching에 대해 알아보기</span>
                   </div>
                 </motion.div>
-              )
             ) : (
               /* Active Chat Interface Layout */
               <motion.div
@@ -322,11 +267,8 @@ export default function Home() {
                   isLoading={isLoading}
                   onReset={handleNewSearch}
                   onOpenSidebar={() => setIsSidebarOpen(true)}
-                  focusMode={focusMode}
                   onSendFollowup={handleSendFollowUp}
                   isProMode={isProMode}
-                  selectedModel={selectedModel}
-                  setSelectedModel={setSelectedModel}
                 />
               </motion.div>
             )}

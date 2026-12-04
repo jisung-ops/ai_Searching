@@ -32,6 +32,9 @@ interface TavilyRawImage {
 // API Route limits configuration
 export const maxDuration = 30;
 
+// 채팅에 사용하는 Gemini 모델 (클라이언트가 바꿀 수 없도록 서버에서 고정)
+const CHAT_MODEL = "gemini-flash-lite-latest";
+
 // 한 질문에서 서버가 직접 가져올 최대 URL 개수 (과도한 외부 요청 방지)
 const MAX_SCRAPE_URLS = 3;
 
@@ -129,9 +132,7 @@ async function fetchUrlContent(url: string): Promise<{ title: string; content: s
   }
 }
 
-function createFallbackStreamResponse(userQuery: string, focusMode: string = "all", isProMode: boolean = false, messagesHistory: { role: string; content: string }[] = []): Response {
-  void focusMode;
-  void isProMode;
+function createFallbackStreamResponse(userQuery: string, messagesHistory: { role: string; content: string }[] = []): Response {
   const isWeatherQuery = /(날씨|기온|비|눈|강수|예보|온도|미세먼지|우산|태풍|체감|습도|바람|흐림|맑음)/i.test(userQuery) ||
     messagesHistory.some((m) => /(날씨|기온|비|눈|강수|예보|온도)/i.test(m.content));
 
@@ -234,7 +235,7 @@ function createFallbackStreamResponse(userQuery: string, focusMode: string = "al
 
 export async function POST(req: Request) {
   try {
-    const { messages = [], focusMode = "all", isProMode = false, selectedModel = "gemini-1.5-flash" } = await req.json();
+    const { messages = [], focusMode = "all", isProMode = false } = await req.json();
 
     // Safely map client-side message structure to Vercel AI SDK CoreMessage format
     const formattedMessages: { role: "user" | "assistant" | "system"; content: string }[] = (messages as ClientMessage[])
@@ -279,7 +280,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // Set custom system prompt based on focusMode & selectedModel
+    // Set custom system prompt based on focusMode
     let systemPrompt = "너는 실시간 웹 검색 및 지식 정리를 전문으로 하는 시니어 AI 검색 비서야. 사용자의 질문에 대해 신뢰할 수 있고 명확하게 답변해줘. 문장은 가독성 좋게 마크다운 문법으로 표현해줘.";
     if (focusMode === "academic") {
       systemPrompt = "너는 학술 및 과학 분야의 정보 조사를 돕는 전문 연구원이야. 사용자의 질문에 대해 신뢰할 수 있는 학술적인 연구 자료, 논문, 백과사전 출처 등을 기반으로 논리적이고 깊이 있는 답변을 마크다운 형식으로 작성해줘. 출처 정보의 신뢰성을 엄격하게 다뤄줘.";
@@ -287,15 +288,6 @@ export async function POST(req: Request) {
       systemPrompt = "너는 소프트웨어 엔지니어링 및 개발 질문에 대답하는 시니어 풀스택 개발자야. 사용자가 겪고 있는 프로그래밍 이슈나 개발 개념에 대해 정확한 코드 예제와 모범 사례(Best Practices), 그리고 기술적 해결책을 상세하게 마크다운 형식으로 작성해줘.";
     } else if (focusMode === "social") {
       systemPrompt = "너는 트렌디한 소셜 미디어 트렌드와 대중의 반응을 모니터링하는 전문 웹 리서처야. Reddit, YouTube 등 커뮤니티 상의 여론, 최신 트렌드, 그리고 사람들의 생각과 평판을 종합하여 직관적이고 흥미롭게 마크다운 형식으로 요약해줘.";
-    }
-
-    // Model specific persona tuning
-    if (selectedModel === "gpt-4o") {
-      systemPrompt += "\n\n[엔진 페르소나: OpenAI GPT-4o] 정교하고 일관된 논리 체계와 다각도 분석 템플릿을 기반으로 깊이 있고 짜임새 있는 답변을 제공하십시오.";
-    } else if (selectedModel === "claude-3-5-sonnet") {
-      systemPrompt += "\n\n[엔진 페르소나: Anthropic Claude 3.5 Sonnet] 명확하고 우아한 어조로 가독성 높게 마크다운 문단 구조를 정리하고, 개발 관련 내용 시 최신 모범 코드 구조를 정밀하게 포함하십시오.";
-    } else if (selectedModel === "deepseek-r1") {
-      systemPrompt += "\n\n[엔진 페르소나: DeepSeek R1] 질문에 대해 다각도의 가설을 수립하고 깊은 원리 추론(Reasoning) 및 내부 메커니즘을 심층 분석하여 체계적인 보고서 형식으로 작성하십시오.";
     }
 
     // Add validation rules for character count constraints
@@ -431,25 +423,14 @@ ${c.content}
     const activeApiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
     if (!activeApiKey) {
       console.warn("Neither GEMINI_API_KEY nor GOOGLE_GENERATIVE_AI_API_KEY is configured. Falling back to search stream.");
-      return createFallbackStreamResponse(userQuery, focusMode, isProMode, formattedMessages);
+      return createFallbackStreamResponse(userQuery, formattedMessages);
     }
 
     // Actual streaming using Vercel AI SDK and Google Gemini
-    let modelName = "gemini-flash-lite-latest";
-    if (selectedModel && selectedModel.startsWith("gemini-") && selectedModel !== "gemini-1.5-flash" && selectedModel !== "gemini-2.5-flash-lite") {
-      modelName = selectedModel;
-    }
-
     try {
-      const activeApiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-      if (!activeApiKey) {
-        console.warn("Neither GEMINI_API_KEY nor GOOGLE_GENERATIVE_AI_API_KEY is configured. Falling back to search stream.");
-        return createFallbackStreamResponse(userQuery, focusMode, isProMode, formattedMessages);
-      }
-
       const googleProvider = createGoogleGenerativeAI({ apiKey: activeApiKey });
       const result = await streamText({
-        model: googleProvider(modelName),
+        model: googleProvider(CHAT_MODEL),
         messages: formattedMessages,
         system: systemPrompt,
         tools: {
@@ -475,41 +456,35 @@ ${c.content}
 
               if (tavilyApiKey) {
                 try {
-                  const searchPromises = [
-                    fetch("https://api.tavily.com/search", {
-                      method: "POST",
-                      headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": `Bearer ${tavilyApiKey}`,
-                      },
-                      body: JSON.stringify({ 
-                        query: modifiedQuery, 
-                        max_results: isProMode ? 5 : 3,
-                        include_images: true,
-                        include_image_descriptions: true
-                      }),
-                    })
-                  ];
+                  const res = await fetch("https://api.tavily.com/search", {
+                    method: "POST",
+                    headers: {
+                      "Content-Type": "application/json",
+                      "Authorization": `Bearer ${tavilyApiKey}`,
+                    },
+                    body: JSON.stringify({
+                      query: modifiedQuery,
+                      max_results: isProMode ? 5 : 3,
+                      include_images: true,
+                      include_image_descriptions: true
+                    }),
+                  });
 
-                  const responses = await Promise.all(searchPromises);
                   const rawResults: (TavilyRawResult & { isGlobal?: boolean })[] = [];
                   const rawImages: (string | TavilyRawImage)[] = [];
 
-                  for (let i = 0; i < responses.length; i++) {
-                    const res = responses[i];
-                    const isGlobalBranch = i === 1;
-                    if (res.ok) {
-                      const data = await res.json();
-                      if (Array.isArray(data.results)) {
-                        data.results.forEach((r: TavilyRawResult) => {
-                          rawResults.push({
-                            ...r,
-                            isGlobal: isGlobalBranch || !(/[가-힣]/.test(String(r.title || "") + String(r.content || "")))
-                          });
+                  if (res.ok) {
+                    const data = await res.json();
+                    if (Array.isArray(data.results)) {
+                      data.results.forEach((r: TavilyRawResult) => {
+                        rawResults.push({
+                          ...r,
+                          // 한글이 없는 결과는 해외 출처로 표시
+                          isGlobal: !(/[가-힣]/.test(String(r.title || "") + String(r.content || "")))
                         });
-                      }
-                      if (Array.isArray(data.images)) rawImages.push(...data.images);
+                      });
                     }
+                    if (Array.isArray(data.images)) rawImages.push(...data.images);
                   }
 
                   const seenUrls = new Set<string>();
@@ -741,11 +716,11 @@ ${c.content}
   } catch (apiErr: unknown) {
     const errMsg = apiErr instanceof Error ? apiErr.message : String(apiErr);
     console.warn("Google Gemini stream error or quota limit (e.g. 429), switching to seamless search response fallback:", errMsg);
-    return createFallbackStreamResponse(userQuery, focusMode, isProMode, formattedMessages);
+    return createFallbackStreamResponse(userQuery, formattedMessages);
   }
   } catch (error: unknown) {
     const errMsg = error instanceof Error ? error.message : String(error);
     console.error("API Chat route top-level error, executing fallback:", errMsg);
-    return createFallbackStreamResponse("질문", "all", false, []);
+    return createFallbackStreamResponse("질문");
   }
 }

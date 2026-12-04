@@ -2,12 +2,6 @@ export type TimePeriod = "1h" | "24h" | "7d";
 
 export type TrendCategory = "all" | "ai" | "code" | "business" | "academic" | "trend";
 
-export interface SearchEvent {
-  query: string;
-  timestamp: number; // Date.now()
-  category?: TrendCategory;
-}
-
 export type RankDeltaType = "up" | "down" | "same" | "new";
 
 export interface RankDelta {

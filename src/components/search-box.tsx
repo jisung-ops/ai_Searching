@@ -5,10 +5,6 @@ import {
   Globe,
   Lightbulb,
   X,
-  Cpu,
-  Zap,
-  Bot,
-  MessageSquare,
   Plus,
   Paperclip,
   Mic,
@@ -17,64 +13,6 @@ import {
   Folder,
 } from "lucide-react";
 
-export interface AIModel {
-  id: string;
-  name: string;
-  provider: string;
-  badge: string;
-  badgeColor: string;
-  desc: string;
-  icon: React.ComponentType<{ className?: string }>;
-}
-
-export const AI_MODELS: AIModel[] = [
-  {
-    id: "gemini-flash-lite-latest",
-    name: "Gemini Flash Lite",
-    provider: "Google AI",
-    badge: "무료 최적화 / 초고속",
-    badgeColor: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20",
-    desc: "결제 필요 없는 무료 한도 최적화 & 초고속 실시간 웹 검색 엔진",
-    icon: Zap,
-  },
-  {
-    id: "gemini-2.5-flash",
-    name: "Gemini 2.5 Flash",
-    provider: "Google AI",
-    badge: "표준 분석",
-    badgeColor: "bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20",
-    desc: "균형 잡힌 분석과 실시간 웹 지식 통합 엔진",
-    icon: Zap,
-  },
-  {
-    id: "gpt-4o",
-    name: "GPT-4o 페르소나",
-    provider: "OpenAI",
-    badge: "플래그십 분석",
-    badgeColor: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
-    desc: "정교한 서술 체계 & 정밀한 범용 분석 스타일",
-    icon: Bot,
-  },
-  {
-    id: "claude-3-5-sonnet",
-    name: "Claude 3.5 페르소나",
-    provider: "Anthropic",
-    badge: "고성능 코딩",
-    badgeColor: "bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/20",
-    desc: "논리적 보고서 & 최신 소프트웨어 개발 코드 특화",
-    icon: Cpu,
-  },
-  {
-    id: "deepseek-r1",
-    name: "DeepSeek R1 페르소나",
-    provider: "DeepSeek",
-    badge: "심층 추론",
-    badgeColor: "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20",
-    desc: "다각도 심층 추론(Reasoning) 및 기술 메커니즘 분석",
-    icon: MessageSquare,
-  },
-];
-
 interface SearchBoxProps {
   onSearch: (query: string) => void;
   isLoading?: boolean;
@@ -82,10 +20,6 @@ interface SearchBoxProps {
   setFocusMode: (mode: string) => void;
   isProMode: boolean;
   setIsProMode: (mode: boolean) => void;
-  isCopilotMode?: boolean;
-  setIsCopilotMode?: (mode: boolean) => void;
-  selectedModel?: string;
-  setSelectedModel?: (modelId: string) => void;
 }
 
 export default function SearchBox({

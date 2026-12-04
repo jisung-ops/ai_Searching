@@ -17,11 +17,8 @@ interface ChatInterfaceProps {
   isLoading: boolean;
   onReset: () => void;
   onOpenSidebar: () => void;
-  focusMode?: string;
   onSendFollowup: (question: string) => void;
   isProMode: boolean;
-  selectedModel?: string;
-  setSelectedModel?: (modelId: string) => void;
 }
 
 const parseMessageText = (text: string) => {
@@ -69,8 +66,7 @@ interface SourceItem {
 }
 
 // 연관 검색어(Related Keywords) 추출 헬퍼 함수
-const extractRelatedKeywords = (query: string, sources: SourceItem[] = [], followups: { text: string }[] = []) => {
-  void query;
+const extractRelatedKeywords = (sources: SourceItem[] = [], followups: { text: string }[] = []) => {
   const result: string[] = [];
 
   // 1. followups에서 간결한 핵심 키워드로 추출
@@ -1170,15 +1166,9 @@ export default function ChatInterface({
   isLoading,
   onReset,
   onOpenSidebar,
-  focusMode = "all",
   onSendFollowup,
   isProMode,
-  selectedModel = "gemini-flash-lite-latest",
-  setSelectedModel,
 }: ChatInterfaceProps) {
-  void focusMode;
-  void selectedModel;
-  void setSelectedModel;
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -2071,7 +2061,7 @@ export default function ChatInterface({
 
                       {/* 연관 검색어 클릭 연동 칩 바 (Related Searches Click-to-Search) */}
                       {(() => {
-                        const relatedKeywords = extractRelatedKeywords(messageText, sources, followups);
+                        const relatedKeywords = extractRelatedKeywords(sources, followups);
                         if (isLoading || index !== messages.length - 1 || relatedKeywords.length === 0) return null;
 
                         return (
