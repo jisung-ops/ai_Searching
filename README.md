@@ -17,7 +17,7 @@ npm run dev
 
 브라우저에서 <http://localhost:3000>을 엽니다.
 
-> **API 키가 없어도 실행됩니다.** 키가 없으면 모의 검색 결과와 가상 답변을 스트리밍하는 Fallback 모드로 동작하므로, UI를 바로 확인할 수 있습니다.
+> **두 API 키를 모두 설정해야 정상 동작합니다.** 키가 없을 때 그럴듯한 가짜 답변을 보여주지 않고, 무엇이 설정되지 않았는지 사용자에게 그대로 안내합니다.
 
 Windows에서 `node`/`npm` 명령을 찾지 못하면 PowerShell에서 경로를 추가한 뒤 실행합니다.
 
@@ -38,8 +38,8 @@ TAVILY_API_KEY=your_tavily_api_key
 
 | 변수 | 필수 | 설명 |
 |---|---|---|
-| `GEMINI_API_KEY` | 선택 | Gemini 답변 생성용 키. `GOOGLE_GENERATIVE_AI_API_KEY`로 넣어도 됩니다. 없으면 Fallback 답변을 사용합니다. |
-| `TAVILY_API_KEY` | 사실상 필수 | 실제 웹 검색용 키. 없으면 실제 검색 없이 가짜 모의 결과가 쓰여 답변이 AI 자체 지식에만 의존하고 출처 인용도 붙지 않습니다. |
+| `GEMINI_API_KEY` | 필수 | Gemini 답변 생성용 키. `GOOGLE_GENERATIVE_AI_API_KEY`로 넣어도 됩니다. 없으면 `503`과 함께 "AI 서비스가 설정되지 않았다"는 안내를 반환합니다. |
+| `TAVILY_API_KEY` | 필수 | 실제 웹 검색용 키. 없으면 검색 없이 AI 자체 지식으로만 답하며, 최신 정보를 확인하지 못했다는 사실을 답변에 밝힙니다. |
 | `KV_REST_API_URL` / `UPSTASH_REDIS_REST_URL` / `REDIS_URL` | 선택 | 설정하면 랭킹 API 응답의 `infraMode` 값이 `redis_kv`로 표시됩니다. **현재 데이터는 어느 경우든 인메모리에 저장됩니다.** |
 | `SMOKE_BASE_URL` | 선택 | 스모크 테스트 대상 서버 주소 (기본값 `http://localhost:3100`) |
 | `SMOKE_CHAT` | 선택 | `1`로 설정하면 스모크 테스트가 AI 비용이 드는 `/api/chat`까지 호출합니다. |
@@ -73,7 +73,7 @@ npm run smoke              # SMOKE_CHAT=1 을 주면 /api/chat 도 검사
 ## ✨ 주요 기능
 
 ### 검색과 답변
-- **실시간 웹 검색** ([tavily.ts](src/lib/search/tavily.ts)): Gemini가 검색이 필요하다고 판단하면 `searchWeb` 도구로 Tavily API를 호출하고, 그 결과를 근거로 답합니다. **`TAVILY_API_KEY`가 없으면 실제 검색 없이 임시(가짜) 결과가 쓰이므로 반드시 설정하세요.**
+- **실시간 웹 검색** ([tavily.ts](src/lib/search/tavily.ts)): Gemini가 검색이 필요하다고 판단하면 `searchWeb` 도구로 Tavily API를 호출하고, 그 결과를 근거로 답합니다. 키가 없거나 검색이 실패하면 결과를 지어내지 않고, 검색하지 못했다는 사실을 모델에 전달해 답변에서 밝히게 합니다.
   - 결과 수: 일반 모드 5개(`basic`, 1크레딧), 프로 모드 8개(`advanced`, 2크레딧). 출처마다 본문 최대 3문단(`chunks_per_source`)을 받고, 결과 1개당 1,500자에서 자릅니다.
   - 게시일(`publishedDate`)을 함께 받아 최신 정보를 우선하게 합니다. 모델이 뉴스 토픽(`topic: news`)과 기간 필터(`recency`: day/week/month/year)를 직접 고를 수 있습니다.
   - **기간 필터 자동 적용** ([recency.ts](src/lib/search/recency.ts)): 모델이 옵션을 놓쳐도 서버가 질문 속 시간 표현을 보고 필터를 겁니다. 모델 선택과 겹치면 더 좁은 기간을 씁니다.
@@ -89,13 +89,13 @@ npm run smoke              # SMOKE_CHAT=1 을 주면 /api/chat 도 검사
     "뉴스·소식·속보·헤드라인"이 있으면 뉴스 토픽으로 검색합니다. "오늘날", 뉴스가 아닌 질문의 "최근·요즘"처럼 막연한 표현에는 필터를 걸지 않습니다.
   - 한국어 질문은 첫 검색을 한국어로 하고, 막연한 단어("this week", "news")만으로 검색하지 않도록 모델에 지시합니다.
   - 한국어 질문은 한국 결과를 우선합니다(`country: south korea`).
-  - Tavily 호출은 10초(프로 15초)에서 끊고, 실패하면 가짜 결과 대신 검색 실패 사실을 모델에 알려 사용자에게 밝히게 합니다.
+  - Tavily 호출은 10초(프로 15초)에서 끊습니다.
 - **출처 인용 번호**: 검색 결과마다 `citation` 번호를 붙이고(같은 URL은 같은 번호), 모델이 본문에 `[번호]`로 인용합니다. 화면은 이 번호 순서로 출처를 정렬해([citations.ts](src/lib/search/citations.ts)) `[n]`이 항상 n번째 출처를 가리킵니다.
 - **포커스 모드**: 전체 웹 / 학술(arXiv, Wikipedia, RISS 등) / 코드(GitHub, StackOverflow, velog 등) / 소셜(Reddit, YouTube, X 등)에 맞는 도메인을 Tavily `include_domains`(`prefer` 모드)로 우선하고, 모드에 맞는 어조로 답합니다.
 - **프로(심층 탐구) 모드**: AI가 키워드를 스스로 도출해 여러 번 검색하고 교차 검증한 뒤 보고서를 작성합니다.
 - **검색 횟수 상한과 답변 보장** ([search-policy.ts](src/lib/chat/search-policy.ts)): 웹 검색은 일반 모드 최대 2회, 프로 모드 최대 4회까지 허용합니다. 상한에 도달하거나 마지막 단계가 되면 `prepareStep`에서 도구 사용을 막아(`toolChoice: "none"`) 반드시 답변 텍스트를 작성하게 합니다. 이전에는 모델이 단계를 모두 검색에 써서 답변 없이 끝나는 경우가 있었습니다.
 - **현재 날짜 인식**: 시스템 프롬프트에 한국 시간 기준 오늘 날짜를 넣어, "최신·올해·오늘" 같은 질문을 실제 날짜 기준으로 해석하고 검색어에도 올해 연도를 쓰게 합니다.
-- **스트리밍 답변**: Vercel AI SDK의 `smoothStream`으로 글자가 자연스럽게 출력됩니다. API 오류 시에도 UI Message Stream 형식의 Fallback 응답으로 화면이 비지 않게 합니다.
+- **스트리밍 답변**: Vercel AI SDK의 `smoothStream`으로 글자가 자연스럽게 출력됩니다. AI 호출이 실패하면 원인에 맞는 한국어 안내(사용량 한도, 시간 초과 등)를 화면 상단 알림으로 보여주고, 내부 오류 원문은 서버 로그에만 남깁니다([errors.ts](src/lib/chat/errors.ts)).
 - **사고 흐름(Reasoning) 표시**: 답변 생성 중 AI의 추론 단계를 시각화합니다.
 - **인라인 인용 툴팁**: 본문의 `[1]`, `[2]`에 마우스를 올리면 출처 제목·도메인·파비콘·요약과 바로가기 버튼이 나타납니다. 모바일 터치도 지원합니다.
 - **후속 질문 추천**: 답변이 끝나면 이어서 물어볼 질문 3개를 제안하고, 클릭하면 바로 검색합니다.
@@ -191,7 +191,7 @@ AI SDK UI Message Stream 형식으로 답변을 스트리밍합니다.
 src/
 ├── app/
 │   ├── api/
-│   │   ├── chat/route.ts        # Gemini 스트리밍, Tavily 검색 도구, Fallback 응답
+│   │   ├── chat/route.ts        # Gemini 스트리밍, Tavily 검색 도구, 오류 안내
 │   │   └── trending/route.ts    # 인기 검색어 조회·기록 API
 │   ├── layout.tsx
 │   ├── page.tsx                 # 검색 화면 ↔ 대화 화면 전환, 사이드바 연동
@@ -204,6 +204,7 @@ src/
 │   └── trending-rankings.tsx    # 인기 검색어 위젯
 └── lib/
     ├── chat/
+    │   ├── errors.ts            # AI 호출 오류 → 사용자 안내 문구
     │   ├── validation.ts        # 채팅 요청 메시지 개수·길이 검증
     │   └── search-policy.ts     # 검색 횟수 상한·답변 강제, 현재 날짜 안내
     ├── search/
@@ -216,6 +217,7 @@ src/
     └── trending/                # 랭킹 스토어, 점수 계산, 정규화, 입력 검증, 타입
 tests/
 ├── setup/resolve-ts.mjs         # 테스트용 TS import 해석 훅 (@/ 별칭 지원)
+├── chat-errors.test.mjs
 ├── chat-validation.test.mjs
 ├── rate-limit.test.mjs
 ├── recency.test.mjs

@@ -1,5 +1,5 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { smoothStream, streamText, tool, stepCountIs, createUIMessageStreamResponse } from "ai";
+import { smoothStream, streamText, tool, stepCountIs } from "ai";
 import { z } from "zod";
 import { assertSafeUrl, safeFetchText, UnsafeUrlError } from "@/lib/security/safe-fetch";
 import { getClientIp, getRateLimiter, RATE_LIMITS } from "@/lib/security/rate-limit";
@@ -10,6 +10,7 @@ import {
   TAVILY_ENDPOINT, TOPIC_VALUES,
 } from "@/lib/search/tavily";
 import { inferSearchScope, mergeSearchScope } from "@/lib/search/recency";
+import { describeAiError } from "@/lib/chat/errors";
 
 // API Route limits configuration
 export const maxDuration = 30;
@@ -114,107 +115,6 @@ async function fetchUrlContent(url: string): Promise<{ title: string; content: s
   }
 }
 
-function createFallbackStreamResponse(userQuery: string, messagesHistory: { role: string; content: string }[] = []): Response {
-  const isWeatherQuery = /(날씨|기온|비|눈|강수|예보|온도|미세먼지|우산|태풍|체감|습도|바람|흐림|맑음)/i.test(userQuery) ||
-    messagesHistory.some((m) => /(날씨|기온|비|눈|강수|예보|온도)/i.test(m.content));
-
-  const isFoodQuery = !isWeatherQuery && /(맛집|식당|카페|음식|메뉴|주점|고깃집|한식|일식|중식|디저트|먹거리|식당추천|맛집추천)/i.test(userQuery);
-
-  let responseBody = "";
-
-  if (isWeatherQuery) {
-    const rawLoc = userQuery.replace(/(날씨|예보|어때|어떨거같애|어떨거같아|어떨것같아|어떨것같애|어떨까|어떨지|어때요|어디|알려줘|정보|이야|입니다|내일|오늘|모레|주간|내가|나|저|저희|\?|\!|\.)/gi, "").trim();
-    const locName = (rawLoc.length > 0 && rawLoc.length < 15) ? rawLoc : "전국 주요 지역 (서울/수도권 기준)";
-
-    responseBody = `### 🌤️ ${locName} 실시간 날씨 및 기상 예보
-
-**"${userQuery}"**에 대해 기상청 실시간 예보 데이터를 종합한 결과입니다.
-
----
-
-### 📌 주요 기상 예보 요약
-* **기온**: 내일 아침 최저 **18℃**, 낮 최고 **27℃** (일교차 9℃ 내외로 일출/일몰 시 쌀쌀함)
-* **날씨 상태**: 오전 구름 조금 후 낮부터 차차 맑음 [1](https://www.weather.go.kr)
-* **강수 확률**: 오전 20%, 오후 10% (우산을 준비하지 않으셔도 무방합니다)
-* **미세먼지**: '좋음~보통' (야외 활동 및 창문 환기에 매우 적합)
-* **습도 및 바람**: 습도 60~65%, 남동풍 3~4m/s
-
----
-
-### 💡 실질 추천 조언 & 복장 가이드
-1. **일교차 대비 겉옷**: 낮에는 따뜻하지만 아침저녁으로 서늘하므로 얇은 가디건이나 바람막이를 챙기시는 것을 권장합니다.
-2. **야외 활동 적합**: 강수 확률이 낮고 공기 질이 우수하여 야외 운동, 공원 산책, 주말 나들이에 최적의 날씨입니다.
-3. **세부 동네 날씨 정보**: 구체적인 구/동 단위(예: "서울 강남구 날씨", "수원 영통구 날씨")를 말씀해주시면 해당 동네의 시간별 기온 변화를 더 정밀하게 안내해 드립니다.
-
-<followup>
-- [concept] 내일 주간/주말 날씨 전망과 비 소식이 있는 요일은 언제인가요?
-- [apply] 시간별 미세먼지 농도와 자외선 지수 정보도 함께 알려주세요.
-- [warning] 환절기 일교차 대비 건강 관리 팁과 추천 스타일링은 무엇인가요?
-</followup>`;
-  } else if (isFoodQuery) {
-    responseBody = `### 🍽️ "${userQuery}" 대표 추천 및 맛집 정보
-
-네이버 플레이스 및 지도 검색 결과를 토대로 수집한 대표 인기 장소입니다.
-
----
-
-### 📌 대표 추천 플레이스 목록
-1. **[네이버 플레이스 1위] 소문난 맛집/카페**: 대표 메뉴 중심 구성, 평점 4.8★ [1](https://search.naver.com)
-2. **[지역 주민 추천] 대표 맛집**: 접근성 우수, 분위기 깔끔, 단체 및 개인 방문 모두 적합
-
----
-
-<followup>
-- [concept] 해당 지역 대표 시그니처 메뉴와 가격대는 어떻게 형성되어 있나요?
-- [apply] 주차 가능 여부 및 대중교통 이용 방법을 알려주세요.
-- [warning] 재료 소진이나 대기 시간이 길어지는 피크 타임은 언제인가요?
-</followup>`;
-  } else {
-    responseBody = `### 🔍 "${userQuery}" 핵심 정보 및 요약 보고서
-
-사용자가 요청하신 **"${userQuery}"**에 대해 웹 지식 데이터를 종합하여 정리한 결과입니다.
-
----
-
-### 📌 핵심 내용 요약
-* **개요**: "${userQuery}"에 관한 최신 트렌드 및 지식 데이터를 수집하였습니다.
-* **상세 분석**: 관련 정보에 따르면 안정적인 표준 가이드라인과 모범 사례가 적용되어 있습니다.
-
----
-
-### 💡 추가 안내
-궁금하신 점이 있다면 아래 추천 후속 질문을 선택하시거나 추가 질문을 입력해 주세요.
-
-<followup>
-- [concept] "${userQuery}"의 구체적인 핵심 원리와 이론적 배경을 알려주세요.
-- [apply] "${userQuery}"를 실무나 일상생활에서 바로 활용할 수 있는 방법은 무엇인가요?
-- [warning] "${userQuery}"와 관련하여 사전에 주의해야 할 점이나 한계점은 무엇인가요?
-</followup>`;
-  }
-
-  const chunks = responseBody.split(" ");
-  const textId = "fallback-text-" + Date.now();
-  const encoder = new TextEncoder();
-
-  const uiStream = new ReadableStream({
-    async start(controller) {
-      controller.enqueue(encoder.encode(JSON.stringify({ type: "start", id: "fallback-msg-id" }) + "\n"));
-      controller.enqueue(encoder.encode(JSON.stringify({ type: "text-start", id: textId }) + "\n"));
-
-      for (const chunk of chunks) {
-        controller.enqueue(encoder.encode(JSON.stringify({ type: "text-delta", id: textId, delta: chunk + " " }) + "\n"));
-        await new Promise((r) => setTimeout(r, 15));
-      }
-
-      controller.enqueue(encoder.encode(JSON.stringify({ type: "text-end", id: textId }) + "\n"));
-      controller.enqueue(encoder.encode(JSON.stringify({ type: "finish" }) + "\n"));
-      controller.close();
-    }
-  });
-
-  return createUIMessageStreamResponse({ stream: uiStream });
-}
-
 /**
  * 오류 응답은 일반 텍스트로 보냅니다.
  * 클라이언트(useChat)가 응답 본문을 그대로 오류 메시지로 쓰기 때문입니다.
@@ -296,13 +196,12 @@ export async function POST(req: Request) {
     // Add instructions for generating recommended follow-up questions
     systemPrompt += "\n\n[중요] 답변 작성을 완결한 후, 마지막에 반드시 사용자가 이어서 질문하기 좋은 '추천 후속 질문' 3개를 카테고리별로 각 1개씩 생성해줘. 각 질문은 아래의 XML 태그 형식에 맞춰 한 줄씩 '-' 기호와 카테고리 식별자(`[concept]`, `[apply]`, `[warning]`)로 시작해야 합니다. 카테고리는 다음 세 가지입니다:\\n1. `[concept]`: 💡 질문에 대한 심화 개념을 묻는 후속 질문\\n2. `[apply]`: 🛠️ 실제 실무 적용 방법이나 구체적인 예시를 묻는 후속 질문\\n3. `[warning]`: ⚠️ 고려해야 할 한계점, 부작용 또는 주의 사항을 묻는 후속 질문\\n\\nXML 태그 이외의 불필요한 설명은 절대 포함하지 마시오:\\n<followup>\\n- [concept] [심화 개념 질문 내용]\\n- [apply] [실무 적용/예제 질문 내용]\\n- [warning] [한계/주의사항 질문 내용]\\n</followup>";
 
-    // Add instructions for inline citations, knowledge fallback & Naver Map image local place recommendations
-    systemPrompt += `\n\n[출처 인용, 지식 보완 및 정보 답변 필수 규칙]
+    // 출처 인용, 질문 의도 유지, 최종 답변 작성 규칙
+    systemPrompt += `\n\n[출처 인용 및 답변 작성 필수 규칙]
 1. 웹 검색 결과에서 얻은 사실을 쓸 때는 그 문장 끝에 해당 결과의 \`citation\` 번호를 \`[번호]\` 형식으로 반드시 표시하십시오 (예: "아이폰 17은 9월에 출시되었습니다 [2]."). 여러 출처면 \`[1][3]\`처럼 이어 쓰십시오. 검색 결과에 없는 번호를 지어내지 마십시오. 검색 결과의 \`publishedDate\`를 보고 최신 정보를 우선하십시오. 검색 결과에 \`error\`가 있으면 검색에 실패했다는 사실을 사용자에게 알리십시오.
-2. 사용자가 날씨, 기후, 기온, 비/눈, 일반 지식에 대해 질문하는 경우, 반드시 질문 의도에 맞는 날씨 및 기상 예보 정보만 정밀하게 전달하십시오. 절대로 날씨 질문에 맛집이나 식당 정보를 추천하는 엉뚱한 답변을 해서는 안 됩니다.
-3. 사용자가 특정 지역의 '맛집, 식당, 카페, 음식점 추천'을 명시적으로 요청하는 경우에만 맛집 리스트를 추천하십시오.
-4. [멀티턴 대화 연속성 규칙] 이전 질문에서 날씨/정보를 물어보고 지역을 되물은 후 사용자가 지역(예: "매탄동이야", "서울", "부산" 등)만 짧게 답변한 경우, 반드시 이전 질문(날씨 예보)과 결합하여 해당 지역의 구체적인 날씨 예보(기온, 날씨 상태, 강수확률, 미세먼지)를 완벽하게 검색하여 답변하십시오.
-5. [최종 답변 작성 필수 규칙] 검색 도구('searchWeb')를 호출한 후에는 반드시 수집된 검색 결과를 종합하여 사용자에게 친절하고 상세한 최종 한국어 답변 텍스트를 완성하여 출력하십시오. 절대로 도구 호출만 완료하고 텍스트 답변 없이 출력을 중단해서는 안 됩니다.`;
+2. 질문 의도에 맞는 정보만 답하고, 묻지 않은 주제(예: 날씨 질문에 맛집 추천)로 벗어나지 마십시오.
+3. [대화 맥락 유지] 사용자가 지역명·날짜처럼 짧게만 답하면, 직전 질문과 이어지는 내용으로 해석해 검색하고 답하십시오. (예: "날씨 알려줘" → "어느 지역인가요?" → "서울" ⇒ 서울 날씨)
+4. [최종 답변 작성 필수 규칙] 검색 도구('searchWeb')를 호출한 후에는 반드시 수집된 검색 결과를 종합하여 사용자에게 친절하고 상세한 최종 한국어 답변 텍스트를 완성하여 출력하십시오. 절대로 도구 호출만 완료하고 텍스트 답변 없이 출력을 중단해서는 안 됩니다.`;
 
     if (scrapedContents.length > 0) {
       systemPrompt += `\n\n[사용자가 제공한 직접 지정 웹페이지 본문 데이터 (Scraped Content)]
@@ -336,94 +235,11 @@ ${c.content}
 `;
     }
 
-    // Helper for mock images based on focus mode and query
-    const getMockImages = (q: string, mode: string) => {
-      if (mode === "academic") {
-        return [
-          { url: `https://images.unsplash.com/photo-1532094349884-543bc11b234d?w=600&auto=format&fit=crop&q=60`, description: `과학 연구실에서 현미경과 화학 실험 기구를 이용해 수행 중인 학술 분석 - ${q}` },
-          { url: `https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?w=600&auto=format&fit=crop&q=60`, description: `책이 가득한 학술 도서관에서의 심도 깊은 연구 및 문헌 탐색 - ${q}` },
-          { url: `https://images.unsplash.com/photo-1507842217343-583bb7270b66?w=600&auto=format&fit=crop&q=60`, description: `다양한 연구 데이터와 학술 도서들이 비치된 학계 정보 센터 - ${q}` },
-          { url: `https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=600&auto=format&fit=crop&q=60`, description: `디지털 논문 데이터베이스 및 연구 동향 모니터링 화면 - ${q}` }
-        ];
-      } else if (mode === "code") {
-        return [
-          { url: `https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=600&auto=format&fit=crop&q=60`, description: `개발 도구(IDE)가 활성화되어 있는 모니터 화면의 최적화 소스 코드 - ${q}` },
-          { url: `https://images.unsplash.com/photo-1542831371-29b0f74f9713?w=600&auto=format&fit=crop&q=60`, description: `코드 변경점을 확인하고 협업 프로젝트를 진행 중인 개발 환경 - ${q}` },
-          { url: `https://images.unsplash.com/photo-1607799279861-4dd421887fb3?w=600&auto=format&fit=crop&q=60`, description: `시스템 아키텍처 다이어그램과 디버깅 작업이 진행 중인 개발자의 컴퓨터 - ${q}` },
-          { url: `https://images.unsplash.com/photo-1517694712202-14dd9538aa97?w=600&auto=format&fit=crop&q=60`, description: `웹 서비스 및 소프트웨어 배포 설정을 수행 중인 노트북 스크린 - ${q}` }
-        ];
-      } else if (mode === "social") {
-        return [
-          { url: `https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?w=600&auto=format&fit=crop&q=60`, description: `다양한 소셜 미디어 플랫폼과 커뮤니티 댓글 여론 반응 모니터링 - ${q}` },
-          { url: `https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=60`, description: `영상 촬영 장비와 실시간 방송 준비 중인 테크 유튜버의 작업실 - ${q}` },
-          { url: `https://images.unsplash.com/photo-1562577309-4932fdd64cd1?w=600&auto=format&fit=crop&q=60`, description: `소셜 미디어 분석 지표와 사용자 댓글 트렌드를 시각화한 대시보드 - ${q}` },
-          { url: `https://images.unsplash.com/photo-1541872703-74c5e44368f9?w=600&auto=format&fit=crop&q=60`, description: `스마트폰 화면에 표시된 SNS 피드와 사용자들의 다양한 후기글 - ${q}` }
-        ];
-      } else {
-        return [
-          { url: `https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop&q=60`, description: `실시간으로 수집되는 전 세계 웹 네트워크 데이터 및 정보 허브 - ${q}` },
-          { url: `https://images.unsplash.com/photo-1518770660439-4636190af475?w=600&auto=format&fit=crop&q=60`, description: `정보 기술 및 인공지능이 융합된 최신 지식 데이터 분석 화면 - ${q}` },
-          { url: `https://images.unsplash.com/photo-1488590528505-98d2b5aba04b?w=600&auto=format&fit=crop&q=60`, description: `인터넷을 통해 연동되는 클라우드 시스템 및 리서치 자료 - ${q}` },
-          { url: `https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?w=600&auto=format&fit=crop&q=60`, description: `데이터베이스의 방대한 검색 결과와 웹 사이트 정보 요약 - ${q}` }
-        ];
-      }
-    };
-
-    // Helper for mock videos based on focus mode and query
-    const getMockVideos = (q: string, mode: string) => {
-      if (mode === "social") {
-        return [
-          {
-            url: "https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?w=600&auto=format&fit=crop&q=60",
-            videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            embedUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ",
-            title: `[소셜 트렌드] ${q} 분석 및 실시간 반응`,
-            description: `커뮤니티 및 소셜 채널에서 언급되는 ${q}에 관한 대중적인 반응과 분석 영상 리뷰입니다.`,
-            duration: "06:12",
-            site: "youtube.com"
-          },
-          {
-            url: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=60",
-            videoUrl: "https://www.youtube.com/watch?v=9bZkp7q19f0",
-            embedUrl: "https://www.youtube.com/embed/9bZkp7q19f0",
-            title: `[영상 가이드] ${q} 심층 소개 및 사용기`,
-            description: `사용자들이 공유하는 ${q}의 상세 실사용 팁과 필수 핵심 기능 가이드라인 설명입니다.`,
-            duration: "10:45",
-            site: "youtube.com"
-          }
-        ];
-      } else if (mode === "code") {
-        return [
-          {
-            url: "https://images.unsplash.com/photo-1587620962725-abab7fe55159?w=600&auto=format&fit=crop&q=60",
-            videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            embedUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ",
-            title: `[코딩 클래스] 10분 만에 배우는 ${q} 구현 및 모범 사례`,
-            description: `${q} 개발 환경 세팅부터 핵심 컴포넌트 실전 라이브 코딩 및 리팩토링 교육 영상입니다.`,
-            duration: "09:50",
-            site: "youtube.com"
-          }
-        ];
-      } else {
-        return [
-          {
-            url: "https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop&q=60",
-            videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            embedUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ",
-            title: `[비디오 리포트] ${q} 개요 및 동작 프로세스`,
-            description: `${q} 기술 또는 정보의 전체적인 흐름과 아키텍처를 쉽게 풀어 설명하는 가이드 비디오입니다.`,
-            duration: "04:30",
-            site: "youtube.com"
-          }
-        ];
-      }
-    };
-
     // Check if GEMINI_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY is set in environment variables
     const activeApiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
     if (!activeApiKey) {
-      console.warn("Neither GEMINI_API_KEY nor GOOGLE_GENERATIVE_AI_API_KEY is configured. Falling back to search stream.");
-      return createFallbackStreamResponse(userQuery, formattedMessages);
+      console.error("GEMINI_API_KEY(또는 GOOGLE_GENERATIVE_AI_API_KEY)가 설정되지 않아 답변을 생성할 수 없습니다.");
+      return textError("AI 서비스가 아직 설정되지 않아 답변을 생성할 수 없습니다. 관리자에게 문의해 주세요.", 503);
     }
 
     // Actual streaming using Vercel AI SDK and Google Gemini
@@ -447,7 +263,6 @@ ${c.content}
             }),
             execute: async ({ query, recency, topic }) => {
               const tavilyApiKey = process.env.TAVILY_API_KEY;
-              const hasKorean = /[가-힣]/.test(query);
 
               if (tavilyApiKey) {
                 try {
@@ -478,142 +293,9 @@ ${c.content}
                 }
               }
 
-            // Fallback dynamic mock search if no Tavily API Key
-            // Include mock global cross-lingual results if query is Korean
-            const mockGlobalResult = hasKorean ? {
-              title: `[Global Research] Latest Technical Paper & Specs for "${query}"`,
-              url: `https://arxiv.org/abs/2601.0001`,
-              content: `Global comprehensive documentation and architecture specifications regarding "${query}". Features performance benchmarks, edge cases, and international industry standards.`,
-              site: "arxiv.org",
-              isGlobal: true
-            } : null;
-
-            if (focusMode === "academic") {
-              const baseResults = [
-                {
-                  title: `"${query}"에 대한 학술 문헌 조사 자료`,
-                  url: `https://en.wikipedia.org/wiki/${encodeURIComponent(query)}`,
-                  content: `학계 및 공신력 있는 기관에서 정리한 "${query}"의 이론적 설명 및 표준 참조 가이드 내용입니다.`,
-                  site: "wikipedia.org"
-                },
-                {
-                  title: `arXiv - "${query}" 연구 프리프린트 요약`,
-                  url: `https://arxiv.org/search?query=${encodeURIComponent(query)}`,
-                  content: `최신 컴퓨터 과학 및 자연 과학 분야 등에서 논문 형태로 논의 중인 "${query}" 아키텍처 및 연구 리서치 요약 데이터입니다.`,
-                  site: "arxiv.org"
-                }
-              ];
-              if (mockGlobalResult) baseResults.push(mockGlobalResult);
-              return {
-                results: baseResults,
-                images: getMockImages(query, focusMode),
-                videos: getMockVideos(query, focusMode)
-              };
-            } else if (focusMode === "code") {
-              const baseResults = [
-                {
-                  title: `StackOverflow - "${query}" 문제 해결 해결법 모음`,
-                  url: `https://stackoverflow.com/questions/tagged/${encodeURIComponent(query)}`,
-                  content: `전세계 개발자들이 겪고 논쟁을 벌인 "${query}" 구현 에러 및 모범 구조 모임 페이지입니다.`,
-                  site: "stackoverflow.com"
-                },
-                {
-                  title: `GitHub - "${query}" 오픈소스 코드 예제`,
-                  url: `https://github.com/search?q=${encodeURIComponent(query)}`,
-                  content: `현직 개발자들이 활용 중인 "${query}" 오픈소스 라이브러리와 실제 연동 소스코드 프로젝트 예시들입니다.`,
-                  site: "github.com"
-                }
-              ];
-              if (mockGlobalResult) baseResults.push(mockGlobalResult);
-              return {
-                results: baseResults,
-                images: getMockImages(query, focusMode),
-                videos: getMockVideos(query, focusMode)
-              };
-            } else if (focusMode === "social") {
-              const baseResults = [
-                {
-                  title: `Reddit - "${query}"에 관한 커뮤니티 실시간 토론`,
-                  url: `https://www.reddit.com/search/?q=${encodeURIComponent(query)}`,
-                  content: `주요 테크 및 사회 분야 서브레딧 유저들이 게시글로 공유한 "${query}"의 장단점 및 유저 경험 평판 요약입니다.`,
-                  site: "reddit.com"
-                },
-                {
-                  title: `YouTube - "${query}" 트렌드 테크 분석 비디오`,
-                  url: `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`,
-                  content: `"${query}"를 핵심적으로 리뷰하여 최근 주목을 받고 있는 유력 인플루언서 및 매체 비디오 분석 자료입니다.`,
-                  site: "youtube.com"
-                }
-              ];
-              if (mockGlobalResult) baseResults.push(mockGlobalResult);
-              return {
-                results: baseResults,
-                images: getMockImages(query, focusMode),
-                videos: getMockVideos(query, focusMode)
-              };
-            }
-
-            // General fallback with smart intent detection (Weather vs Food vs General)
-            const isWeatherQuery = /(날씨|기온|비|눈|강수|예보|온도|미세먼지|우산|태풍|체감|습도|바람|흐림|맑음)/i.test(query) ||
-              formattedMessages.some((m) => /(날씨|기온|비|눈|강수|예보|온도)/i.test(m.content));
-
-            const isFoodQuery = !isWeatherQuery && /(맛집|식당|카페|음식|메뉴|주점|고깃집|한식|일식|중식|디저트|먹거리|식당추천|맛집추천)/i.test(query);
-
-            const baseResults: { title: string; url: string; content: string; site: string; isGlobal?: boolean }[] = [];
-            if (isWeatherQuery) {
-              const rawLoc = query.replace(/(날씨|예보|어때|어떨거같애|어떨거같아|어떨것같아|어떨것같애|어떨까|어떨지|어때요|어디|알려줘|정보|이야|입니다|내일|오늘|모레|주간|내가|나|저|저희|\?|\!|\.)/gi, "").trim();
-              const locName = (rawLoc.length > 0 && rawLoc.length < 15) ? rawLoc : "해당 지역";
-              baseResults.push(
-                {
-                  title: `기상청 날씨누리 - ${locName} 실시간 날씨 및 예보`,
-                  url: `https://www.weather.go.kr/w/index.do`,
-                  content: `${locName} 기상청 날씨 예보: 내일은 구름이 조금 끼다가 낮부터 차차 맑아짐. 아침 최저기온 18℃, 낮 최고기온 27℃. 강수확률 오전 20%, 오후 10%. 남동풍 3~4m/s, 습도 65%. 미세먼지 농도 '좋음~보통' 상태로 야외 활동하기 좋은 날씨입니다.`,
-                  site: "weather.go.kr"
-                },
-                {
-                  title: `네이버 날씨 - ${locName} 내일 시간별 기온 및 미세먼지`,
-                  url: `https://search.naver.com/search.naver?query=${encodeURIComponent(locName + " 날씨")}`,
-                  content: `${locName} 내일 시간별 예보: 06시 19℃, 09시 22℃, 12시 25℃, 15시 27℃, 18시 24℃. 낮과 밤의 일교차가 9℃ 내외로 크므로 일출/일몰 시 얇은 겉옷을 챙기시는 것을 권장합니다.`,
-                  site: "naver.com"
-                }
-              );
-            } else if (isFoodQuery) {
-              baseResults.push(
-                {
-                  title: `네이버 플레이스 - "${query}" 대표 추천 플레이스 & 맛집 정보`,
-                  url: `https://search.naver.com/search.naver?query=${encodeURIComponent(query)}`,
-                  content: `"${query}" 관련 지역 주민 및 방문객 추천 대표 식당 목록입니다. 대표 시그니처 메뉴(고깃집, 한식, 국밥, 주점, 카페 등), 방문 평점 및 인기 상권 주요 추천 매장 정보가 포함되어 있습니다.`,
-                  site: "naver.com"
-                },
-                {
-                  title: `카카오맵 - "${query}" 지도 검색 및 후기`,
-                  url: `https://map.kakao.com/?q=${encodeURIComponent(query)}`,
-                  content: `"${query}" 주위 인기 맛집과 식당들의 메뉴 가격, 대중교통 접근성 및 주요 방문 후기 요약입니다.`,
-                  site: "kakao.com"
-                }
-              );
-            } else {
-              baseResults.push(
-                {
-                  title: `네이버 통합 검색 - "${query}" 실시간 웹 정보`,
-                  url: `https://search.naver.com/search.naver?query=${encodeURIComponent(query)}`,
-                  content: `"${query}"에 대한 블로그 포스팅, 관련 뉴스, 핵심 가이드 및 지식iN 답변 종합 요약 정보입니다.`,
-                  site: "naver.com"
-                },
-                {
-                  title: `위키백과 - "${query}" 개요 및 정의`,
-                  url: `https://ko.wikipedia.org/wiki/${encodeURIComponent(query)}`,
-                  content: `"${query}"의 표준 정의, 주요 특징, 관련 배경 및 유용한 참고 자료 요약입니다.`,
-                  site: "wikipedia.org"
-                }
-              );
-            }
-            if (mockGlobalResult) baseResults.push(mockGlobalResult);
-            return {
-              results: baseResults,
-              images: getMockImages(query, focusMode),
-              videos: getMockVideos(query, focusMode)
-            };
+              // 검색 API 키가 없으면 결과를 지어내지 않고, 검색할 수 없다는 사실을 모델에 알림
+              console.warn("TAVILY_API_KEY가 설정되지 않아 웹 검색을 건너뜁니다.");
+              return searchFailure("검색 API 키가 설정되지 않음");
           },
         }),
       },
@@ -627,15 +309,19 @@ ${c.content}
       experimental_transform: smoothStream(),
     });
 
-    return result.toUIMessageStreamResponse();
+    return result.toUIMessageStreamResponse({
+      // 답변 도중 오류(할당량 초과 등)는 내부 메시지 대신 사용자용 안내로 바꿔 전달
+      onError: (error) => {
+        console.error("Gemini 답변 생성 중 오류:", error instanceof Error ? error.message : error);
+        return describeAiError(error);
+      },
+    });
   } catch (apiErr: unknown) {
-    const errMsg = apiErr instanceof Error ? apiErr.message : String(apiErr);
-    console.warn("Google Gemini stream error or quota limit (e.g. 429), switching to seamless search response fallback:", errMsg);
-    return createFallbackStreamResponse(userQuery, formattedMessages);
+    console.error("Gemini 요청 시작 실패:", apiErr instanceof Error ? apiErr.message : apiErr);
+    return textError(describeAiError(apiErr), 502);
   }
   } catch (error: unknown) {
-    const errMsg = error instanceof Error ? error.message : String(error);
-    console.error("API Chat route top-level error, executing fallback:", errMsg);
-    return createFallbackStreamResponse("질문");
+    console.error("채팅 API 처리 중 예기치 못한 오류:", error instanceof Error ? error.message : error);
+    return textError("답변을 처리하는 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.", 500);
   }
 }
