@@ -123,6 +123,14 @@ export function parseGoogleTrendsRss(xml: string): LiveTrend[] {
   return items;
 }
 
+/**
+ * 검색량 순으로 정렬한다. RSS는 급상승이 시작된 시각 순(최신순)으로 오므로 그대로 쓰면
+ * "100+" 항목이 "10,000+" 항목보다 위에 오게 된다. 검색량이 같으면 더 최근에 뜬 항목을 앞에 둔다.
+ */
+export function rankByTraffic(items: LiveTrend[]): LiveTrend[] {
+  return [...items].sort((a, b) => b.traffic - a.traffic || (b.startedAt ?? 0) - (a.startedAt ?? 0));
+}
+
 /** 직전 순위와 비교해 순위 변동을 붙인다. 직전 기록이 없으면(첫 수집) 붙이지 않는다. */
 export function attachRankDeltas(items: LiveTrend[], previousRanks: ReadonlyMap<string, number>): LiveTrend[] {
   if (previousRanks.size === 0) return items;
@@ -150,7 +158,7 @@ export const fetchGoogleTrends: LiveTrendsLoader = async () => {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const text = await res.text();
   if (text.length > MAX_RSS_CHARS) throw new Error("RSS 응답이 너무 큽니다");
-  const items = parseGoogleTrendsRss(text);
+  const items = rankByTraffic(parseGoogleTrendsRss(text));
   if (items.length === 0) throw new Error("RSS에 트렌드 항목이 없습니다");
   return items;
 };

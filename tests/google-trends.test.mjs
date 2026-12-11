@@ -2,7 +2,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
-  parseGoogleTrendsRss, parseTraffic, decodeXmlEntities, safeHttpUrl, attachRankDeltas,
+  parseGoogleTrendsRss, parseTraffic, decodeXmlEntities, safeHttpUrl, attachRankDeltas, rankByTraffic,
   LiveTrendsCache, LIVE_TRENDS_TTL_MS, LIVE_TRENDS_RETRY_MS,
 } from "../src/lib/trending/google-trends.ts";
 import {
@@ -122,6 +122,16 @@ describe("보조 함수", () => {
     assert.equal(safeHttpUrl("ftp://a.example.com"), null);
     assert.equal(safeHttpUrl("상대/경로"), null);
     assert.equal(safeHttpUrl("https://a.example.com/" + "x".repeat(3000)), null);
+  });
+
+  test("rankByTraffic: 검색량 많은 순, 같으면 최근에 뜬 순 (RSS의 시각순 정렬을 바로잡음)", () => {
+    const t = (title, traffic, startedAt) => ({ title, trafficLabel: "", traffic, startedAt, picture: null, news: [] });
+    const rssOrder = [t("최신 100", 100, 300), t("최신 2000", 2000, 300), t("이전 100", 100, 200), t("이전 10000", 10000, 100), t("시각 없음 100", 100, null)];
+    assert.deepEqual(
+      rankByTraffic(rssOrder).map((i) => i.title),
+      ["이전 10000", "최신 2000", "최신 100", "이전 100", "시각 없음 100"],
+    );
+    assert.equal(rssOrder[0].title, "최신 100", "원본 배열은 바꾸지 않음");
   });
 
   test("attachRankDeltas: 첫 수집은 변동 없음, 이후 상승·하락·신규·유지", () => {
