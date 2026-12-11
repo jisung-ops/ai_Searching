@@ -124,6 +124,71 @@ await check("/api/refine 삭제됨(404)", async () => {
   expect(res.status === 404, `HTTP ${res.status} (404 기대)`);
 });
 
+// ── 채팅 API 입력 검증 (AI 호출 전에 거부되므로 비용 없음) ──
+// 요청 제한 버킷이 다른 검사·이전 실행과 섞이지 않도록 실행마다 다른 가짜 IP 대역을 씀
+const RUN_ID = Math.floor(Math.random() * 250) + 1;
+const fakeIp = (n) => `198.51.${RUN_ID}.${n}`;
+async function postChat(body, ip, raw = false) {
+  return fetch(`${BASE}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-forwarded-for": ip },
+    body: raw ? body : JSON.stringify(body),
+  });
+}
+const userMsg = (text) => ({ role: "user", parts: [{ type: "text", text }] });
+
+await check("POST /api/chat 빈 메시지 거부(400, 한국어 텍스트)", async () => {
+  const res = await postChat({ messages: [] }, fakeIp(10));
+  expect(res.status === 400, `HTTP ${res.status} (400 기대)`);
+  const text = await res.text();
+  expect(text.includes("질문"), `오류 문구: ${text}`);
+});
+
+await check("POST /api/chat 4000자 초과 질문 거부(413)", async () => {
+  const res = await postChat({ messages: [userMsg("가".repeat(4001))] }, fakeIp(11));
+  expect(res.status === 413, `HTTP ${res.status} (413 기대)`);
+});
+
+await check("POST /api/chat 메시지 100개 초과 거부(413)", async () => {
+  const res = await postChat({ messages: Array.from({ length: 101 }, () => userMsg("q")) }, fakeIp(12));
+  expect(res.status === 413, `HTTP ${res.status} (413 기대)`);
+});
+
+await check("POST /api/chat 깨진 JSON 거부(400)", async () => {
+  const res = await postChat("{oops", fakeIp(13), true);
+  expect(res.status === 400, `HTTP ${res.status} (400 기대)`);
+});
+
+await check("POST /api/chat 같은 IP 1분 10회 초과 시 429 + Retry-After", async () => {
+  const ip = fakeIp(20);
+  for (let i = 1; i <= 10; i++) {
+    const res = await postChat({ messages: [] }, ip); // 빈 요청이라 AI 비용 없음, 횟수만 소모
+    expect(res.status === 400, `${i}번째 요청이 HTTP ${res.status} (400 기대)`);
+  }
+  const blocked = await postChat({ messages: [] }, ip);
+  expect(blocked.status === 429, `11번째 요청이 HTTP ${blocked.status} (429 기대)`);
+  const retryAfter = Number(blocked.headers.get("retry-after"));
+  expect(retryAfter >= 1 && retryAfter <= 60, `Retry-After=${blocked.headers.get("retry-after")}`);
+  // 다른 IP는 영향 없음
+  const other = await postChat({ messages: [] }, fakeIp(21));
+  expect(other.status === 400, `다른 IP가 HTTP ${other.status} (400 기대)`);
+});
+
+await check("POST /api/trending 같은 IP 1분 30회 초과 시 429", async () => {
+  const ip = fakeIp(30);
+  const send = () => fetch(`${BASE}/api/trending`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-forwarded-for": ip },
+    body: JSON.stringify({ query: "a" }), // 1글자라 기록되지 않고 400, 횟수만 소모
+  });
+  for (let i = 1; i <= 30; i++) {
+    const res = await send();
+    expect(res.status === 400, `${i}번째 요청이 HTTP ${res.status} (400 기대)`);
+  }
+  const blocked = await send();
+  expect(blocked.status === 429, `31번째 요청이 HTTP ${blocked.status} (429 기대)`);
+});
+
 // ── 채팅 API (AI 비용 발생, 선택 실행) ──────────────────
 if (RUN_CHAT) {
   await check("POST /api/chat 내부망 URL 포함 질문도 정상 스트림 응답", async () => {

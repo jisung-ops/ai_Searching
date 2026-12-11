@@ -2,20 +2,8 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { smoothStream, streamText, tool, stepCountIs, createUIMessageStreamResponse } from "ai";
 import { z } from "zod";
 import { assertSafeUrl, safeFetchText, UnsafeUrlError } from "@/lib/security/safe-fetch";
-
-interface ClientMessagePart {
-  type?: string;
-  text?: string;
-  textDelta?: string;
-  delta?: string;
-}
-
-interface ClientMessage {
-  role?: string;
-  content?: string;
-  text?: string;
-  parts?: ClientMessagePart[];
-}
+import { getClientIp, getRateLimiter, RATE_LIMITS } from "@/lib/security/rate-limit";
+import { MAX_CHAT_BODY_BYTES, parseChatBody } from "@/lib/chat/validation";
 
 interface TavilyRawResult {
   title: string;
@@ -233,38 +221,53 @@ function createFallbackStreamResponse(userQuery: string, messagesHistory: { role
   return createUIMessageStreamResponse({ stream: uiStream });
 }
 
+/**
+ * 오류 응답은 일반 텍스트로 보냅니다.
+ * 클라이언트(useChat)가 응답 본문을 그대로 오류 메시지로 쓰기 때문입니다.
+ */
+function textError(message: string, status: number, headers: Record<string, string> = {}): Response {
+  return new Response(message, {
+    status,
+    headers: { "Content-Type": "text/plain; charset=utf-8", ...headers },
+  });
+}
+
 export async function POST(req: Request) {
+  // 1) IP별 요청 횟수 제한: 본문을 읽기 전에 먼저 확인해 비용을 최소화
+  const rate = getRateLimiter("chat", RATE_LIMITS.chat).check(getClientIp(req.headers));
+  if (!rate.allowed) {
+    return textError(
+      `요청이 너무 많습니다. ${rate.retryAfterSeconds}초 후에 다시 시도해 주세요.`,
+      429,
+      { "Retry-After": String(rate.retryAfterSeconds) },
+    );
+  }
+
+  // 2) 요청 본문 크기 제한
+  const declaredLength = Number(req.headers.get("content-length") || 0);
+  if (declaredLength > MAX_CHAT_BODY_BYTES) {
+    return textError("요청이 너무 큽니다. 새 검색을 시작해 주세요.", 413);
+  }
+  const raw = await req.text();
+  if (Buffer.byteLength(raw) > MAX_CHAT_BODY_BYTES) {
+    return textError("요청이 너무 큽니다. 새 검색을 시작해 주세요.", 413);
+  }
+
+  // 3) 메시지 개수·길이 검증 및 정규화
+  let body: unknown;
   try {
-    const { messages = [], focusMode = "all", isProMode = false } = await req.json();
+    body = JSON.parse(raw);
+  } catch {
+    return textError("올바른 JSON 형식이 아닙니다.", 400);
+  }
+  const parsed = parseChatBody(body);
+  if (!parsed.ok) {
+    return textError(parsed.error, parsed.status);
+  }
+  const { messages: formattedMessages, focusMode, isProMode } = parsed.value;
 
-    // Safely map client-side message structure to Vercel AI SDK CoreMessage format
-    const formattedMessages: { role: "user" | "assistant" | "system"; content: string }[] = (messages as ClientMessage[])
-      .map((m: ClientMessage) => {
-        let content = m.content || m.text;
-        if ((!content || typeof content !== "string") && Array.isArray(m.parts)) {
-          content = m.parts
-            .filter((p): p is ClientMessagePart => Boolean(p && (p.type === "text" || typeof p.text === "string" || typeof p.textDelta === "string")))
-            .map((p) => p.text || p.textDelta || p.delta || "")
-            .join("");
-        }
-        if (typeof content !== "string") {
-          content = String(content || "");
-        }
-        return {
-          role: (m.role === "assistant" ? "assistant" : "user") as "user" | "assistant",
-          content: content.trim(),
-        };
-      })
-      .filter((m) => m.content.length > 0);
-
-    if (formattedMessages.length === 0) {
-      formattedMessages.push({
-        role: "user",
-        content: "질문",
-      });
-    }
-
-    const userQuery = formattedMessages[formattedMessages.length - 1]?.content || "질문";
+  try {
+    const userQuery = formattedMessages[formattedMessages.length - 1].content;
 
     // Detect direct URL links in user query
     const targetUrls = extractUrls(userQuery);

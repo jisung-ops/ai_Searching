@@ -7,7 +7,7 @@ import SearchBox from "@/components/search-box";
 import ChatInterface from "@/components/chat-interface";
 import HistorySidebar from "@/components/history-sidebar";
 import TrendingRankings, { recordSearchKeyword } from "@/components/trending-rankings";
-import { HelpCircle, Menu } from "lucide-react";
+import { AlertTriangle, HelpCircle, Menu, X } from "lucide-react";
 
 import type { UIMessage } from "@ai-sdk/react";
 
@@ -34,6 +34,8 @@ export default function Home() {
     status,
     sendMessage,
     setMessages,
+    error,
+    clearError,
   } = useChat();
 
   const isLoading = status === "submitted" || status === "streaming";
@@ -141,6 +143,7 @@ export default function Home() {
   };
 
   const handleNewSearch = () => {
+    clearError();
     setCurrentSessionId(null);
     setMessages([]);
     setIsSearched(false);
@@ -273,6 +276,28 @@ export default function Home() {
               </motion.div>
             )}
           </AnimatePresence>
+
+          {/* 요청 제한(429)·요청 크기 초과(413) 등 서버가 거절한 경우 안내 */}
+          {error && (
+            <div
+              role="alert"
+              className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-start gap-2 max-w-md w-[calc(100%-2rem)] px-4 py-3 rounded-xl border border-red-300/60 bg-red-50 text-red-800 dark:border-red-800/60 dark:bg-red-950/80 dark:text-red-200 shadow-lg text-sm"
+            >
+              <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+              <span className="flex-1 break-words">
+                {error.message && error.message.length <= 300
+                  ? error.message
+                  : "답변을 가져오지 못했습니다. 잠시 후 다시 시도해 주세요."}
+              </span>
+              <button
+                onClick={clearError}
+                className="p-0.5 rounded hover:bg-red-100 dark:hover:bg-red-900/60 transition"
+                aria-label="오류 메시지 닫기"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
         </main>
       </div>
     </div>
