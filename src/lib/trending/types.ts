@@ -22,6 +22,9 @@ export interface ClusteredKeyword {
   aiSummary: string;         // 왜 화제인지 AI 1줄 설명 (Why It's Trending)
   lastSearchedAt: number;
   rankDelta: RankDelta;      // 순위 변동 지표 (▲/▼/NEW/-)
+  sparkline: number[];       // 조회 기간을 12구간으로 나눈 구간별 검색 수 (오래된 → 최근)
+  growthRate: number | null; // 기간 뒤쪽 절반이 앞쪽 절반보다 늘어난 비율(%). 비교 기준이 없으면 null
+  isDemo: boolean;           // 시연용 시드 데이터로 시작한 토픽인지
 }
 
 export interface TrendingResponse {
@@ -29,6 +32,7 @@ export interface TrendingResponse {
   category: TrendCategory;
   totalQueriesTracked: number;
   items: ClusteredKeyword[];
+  includesDemoData: boolean; // 목록에 시드(데모) 토픽이 하나라도 있으면 true
   engineInfo: {
     algorithm: string;
     decayFactor: number;

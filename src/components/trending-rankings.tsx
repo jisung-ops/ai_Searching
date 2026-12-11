@@ -1,29 +1,16 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import {
-  TrendingUp,
-  Flame,
-  Sparkles,
-  RefreshCw,
-  Trophy,
-  ArrowUpRight,
-  ChevronDown,
-  ChevronUp,
-  Layers,
-  Clock,
-  Zap,
-  X,
-  Server,
-  Cpu,
-  Search,
-  Check,
-} from "lucide-react";
-import { ClusteredKeyword, TimePeriod, TrendCategory, TrendingResponse } from "@/lib/trending/types";
+import { motion, AnimatePresence, LayoutGroup, MotionConfig } from "framer-motion";
+import { ArrowUpRight, Cpu, Flame, RefreshCw, Sparkles, TrendingUp } from "lucide-react";
+import type { ClusteredKeyword, TimePeriod, TrendCategory, TrendingResponse } from "@/lib/trending/types";
+import LiveTicker from "@/components/trending/live-ticker";
+import Sparkline from "@/components/trending/sparkline";
+import RankDeltaBadge from "@/components/trending/rank-delta-badge";
+import AlgorithmModal from "@/components/trending/algorithm-modal";
 
-// 기본 오프라인 폴백 데이터
-const DEFAULT_FALLBACK_ITEMS: ClusteredKeyword[] = [
+// 기본 오프라인 폴백 데이터 (API 응답을 받지 못했을 때 표시)
+const FALLBACK_BASE: Omit<ClusteredKeyword, "sparkline" | "growthRate" | "isDemo">[] = [
   {
     canonicalKeyword: "DeepSeek V3 & R1",
     normalizedKey: "deepseek v3 r1",
@@ -130,54 +117,39 @@ const DEFAULT_FALLBACK_ITEMS: ClusteredKeyword[] = [
   },
 ];
 
-/**
- * 순위 변동(Rank Delta: ▲/▼/NEW/-) UI 배지 컴포넌트
- */
-export function RankDeltaBadge({ rankDelta }: { rankDelta?: ClusteredKeyword["rankDelta"] }) {
-  if (!rankDelta) return null;
+const DEFAULT_FALLBACK_ITEMS: ClusteredKeyword[] = FALLBACK_BASE.map((item) => ({
+  ...item,
+  sparkline: [],
+  growthRate: null,
+  isDemo: true,
+}));
 
-  switch (rankDelta.type) {
-    case "up":
-      return (
-        <span
-          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold text-rose-500 bg-rose-500/10 border border-rose-500/20 shrink-0"
-          title={rankDelta.previousRank ? `직전 대비 ${rankDelta.amount}위 상승 (이전 ${rankDelta.previousRank}위)` : `직전 대비 ${rankDelta.amount}위 상승`}
-        >
-          <span className="text-[9px] leading-none">▲</span>
-          <span className="leading-none">{rankDelta.amount}</span>
-        </span>
-      );
-    case "down":
-      return (
-        <span
-          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold text-blue-500 bg-blue-500/10 border border-blue-500/20 shrink-0"
-          title={rankDelta.previousRank ? `직전 대비 ${rankDelta.amount}위 하락 (이전 ${rankDelta.previousRank}위)` : `직전 대비 ${rankDelta.amount}위 하락`}
-        >
-          <span className="text-[9px] leading-none">▼</span>
-          <span className="leading-none">{rankDelta.amount}</span>
-        </span>
-      );
-    case "new":
-      return (
-        <span
-          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-black tracking-wider text-amber-500 bg-amber-500/10 border border-amber-500/30 shrink-0 shadow-2xs shadow-amber-500/10"
-          title="신규 차트 진입 키워드"
-        >
-          NEW
-        </span>
-      );
-    case "same":
-    default:
-      return (
-        <span
-          className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md text-[10px] font-bold text-muted-foreground/60 bg-muted/40 border border-border/40 shrink-0 min-w-[20px]"
-          title={rankDelta.previousRank ? `순위 유지 (직전 ${rankDelta.previousRank}위)` : "순위 유지"}
-        >
-          -
-        </span>
-      );
-  }
+/** 자동 새로고침 주기(초) */
+const REFRESH_SECONDS = 30;
+
+const PERIODS: { id: TimePeriod; tab: string; span: string; start: string }[] = [
+  { id: "1h", tab: "1시간", span: "최근 1시간", start: "1시간 전" },
+  { id: "24h", tab: "24시간", span: "최근 24시간", start: "24시간 전" },
+  { id: "7d", tab: "7일", span: "최근 7일", start: "7일 전" },
+];
+
+const CATEGORY_META: Record<Exclude<TrendCategory, "all">, { label: string; bar: string; text: string }> = {
+  ai: { label: "AI/LLM", bar: "bg-blue-600", text: "text-blue-600 dark:text-blue-400" },
+  code: { label: "개발/코드", bar: "bg-accent", text: "text-accent" },
+  academic: { label: "학술/연구", bar: "bg-violet-600", text: "text-violet-600 dark:text-violet-400" },
+  business: { label: "비즈니스", bar: "bg-emerald-700", text: "text-emerald-700 dark:text-emerald-400" },
+  trend: { label: "트렌드", bar: "bg-amber-500", text: "text-amber-700 dark:text-amber-400" },
+};
+
+function categoryMeta(category: TrendCategory) {
+  return category === "all" ? CATEGORY_META.trend : CATEGORY_META[category];
 }
+
+function formatGrowth(rate: number): string {
+  return rate > 999 ? "+999%↑" : `+${rate}%`;
+}
+
+const CARD = "rounded-3xl bg-card/80 border border-border/60 shadow-xs backdrop-blur-sm";
 
 /**
  * 전역 검색 쿼리 기록 헬퍼 함수
@@ -187,7 +159,6 @@ export async function recordSearchKeyword(query: string, category: TrendCategory
   if (typeof window === "undefined" || !query || query.trim().length < 2) return;
 
   try {
-    // 1. 서버 API 엔드포인트로 전송
     await fetch("/api/trending", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -203,571 +174,444 @@ interface TrendingRankingsProps {
   onSelectKeyword: (keyword: string) => void;
 }
 
+/**
+ * 첫 화면 실시간 랭킹
+ * - 상단: 실시간 검색어 롤링 티커
+ * - 하단: 벤토 그리드 (1위 추이 그래프, 2·3위, 급상승 TOP 3, 4~10위, 카테고리 비중)
+ * - 순위가 바뀌면 카드가 새 자리로 미끄러지듯 이동한다 (framer-motion 공유 레이아웃)
+ */
 export default function TrendingRankings({ onSelectKeyword }: TrendingRankingsProps) {
   const [period, setPeriod] = useState<TimePeriod>("24h");
-  const [category, setCategory] = useState<TrendCategory>("all");
-  const [items, setItems] = useState<ClusteredKeyword[]>(DEFAULT_FALLBACK_ITEMS);
-  const [engineInfo, setEngineInfo] = useState<TrendingResponse["engineInfo"] | null>({
-    algorithm: "Hacker News Time-Decay Gravity (γ=1.5, τ=3.0h)",
-    decayFactor: 1.5,
-    halfLifeHours: 3.0,
-    clusteringMethod: "Phonetic Map + Stopwords Filter + Bigram Jaccard (Threshold: 0.6)",
-    infraMode: "in_memory_lru",
-  });
+  const [items, setItems] = useState<ClusteredKeyword[] | null>(null);
+  const [includesDemo, setIncludesDemo] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [expandedCluster, setExpandedCluster] = useState<string | null>(null);
   const [showAlgoModal, setShowAlgoModal] = useState(false);
-
-  // 실시간 라이브 자동 새로고침(Auto-refresh) 관련 상태
   const [isAutoRefresh, setIsAutoRefresh] = useState(true);
-  const [refreshInterval, setRefreshInterval] = useState(30); // 15s, 30s, 60s
-  const [countdown, setCountdown] = useState(30);
+  const [countdown, setCountdown] = useState(REFRESH_SECONDS);
   const [isJustUpdated, setIsJustUpdated] = useState(false);
-  const [isIntervalMenuOpen, setIsIntervalMenuOpen] = useState(false);
-  const [activeClickedRel, setActiveClickedRel] = useState<string | null>(null);
 
-  // 트렌딩 데이터 서버 패치 함수 (isSilent=true 지원하여 백그라운드 갱신 시 깜빡임 최소화)
-  const fetchRankings = useCallback(async (p: TimePeriod, c: TrendCategory, isSilent = false) => {
+  // 랭킹 조회 (isSilent=true면 백그라운드 갱신이라 로딩 표시를 하지 않음)
+  const fetchRankings = useCallback(async (p: TimePeriod, isSilent = false) => {
     if (!isSilent) setIsLoading(true);
     try {
-      const res = await fetch(`/api/trending?period=${p}&category=${c}`);
-      if (res.ok) {
-        const data: TrendingResponse = await res.json();
-        if (data.items && data.items.length > 0) {
-          setItems(data.items);
-          setEngineInfo(data.engineInfo);
-        } else {
-          setItems(DEFAULT_FALLBACK_ITEMS);
-        }
+      const res = await fetch(`/api/trending?period=${p}&category=all`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: TrendingResponse = await res.json();
+      if (data.items && data.items.length > 0) {
+        setItems(data.items);
+        setIncludesDemo(data.includesDemoData);
       } else {
         setItems(DEFAULT_FALLBACK_ITEMS);
+        setIncludesDemo(true);
       }
     } catch {
       setItems(DEFAULT_FALLBACK_ITEMS);
+      setIncludesDemo(true);
     } finally {
       if (!isSilent) setIsLoading(false);
+      setUpdatedAt(new Date());
       setIsJustUpdated(true);
       setTimeout(() => setIsJustUpdated(false), 2200);
     }
   }, []);
 
-  // 필터나 카테고리 변경 시 즉시 패치 & 카운트다운 초기화
+  // 기간 변경 시 즉시 조회 & 카운트다운 초기화
   useEffect(() => {
     const timer = setTimeout(() => {
-      fetchRankings(period, category, false);
-      setCountdown(refreshInterval);
+      fetchRankings(period, false);
+      setCountdown(REFRESH_SECONDS);
     }, 0);
     return () => clearTimeout(timer);
-  }, [period, category, fetchRankings, refreshInterval]);
+  }, [period, fetchRankings]);
 
-  // 실시간 자동 새로고침 카운트다운 타이머 & 탭 가시성(visibilitychange) 연동
+  // 자동 새로고침 카운트다운 (탭이 숨겨져 있으면 멈춤)
   useEffect(() => {
     if (!isAutoRefresh) return;
-
     const timer = setInterval(() => {
-      // 탭이 백그라운드에 숨겨져 있으면 카운트다운 정지 (불필요한 네트워크 트래픽 절약)
       if (typeof document !== "undefined" && document.hidden) return;
-
       setCountdown((prev) => {
         if (prev <= 1) {
-          fetchRankings(period, category, true);
-          return refreshInterval;
+          fetchRankings(period, true);
+          return REFRESH_SECONDS;
         }
         return prev - 1;
       });
     }, 1000);
-
     return () => clearInterval(timer);
-  }, [isAutoRefresh, refreshInterval, period, category, fetchRankings]);
+  }, [isAutoRefresh, period, fetchRankings]);
 
-  // 수동 즉시 새로고침
   const handleManualRefresh = () => {
-    fetchRankings(period, category, false);
-    setCountdown(refreshInterval);
+    fetchRankings(period, false);
+    setCountdown(REFRESH_SECONDS);
   };
 
-  // 연관 검색어 클릭 연동 핸들러
-  const handleSelectRelatedQuery = (e: React.MouseEvent, query: string) => {
-    e.stopPropagation();
-    setActiveClickedRel(query);
-    setTimeout(() => setActiveClickedRel(null), 1200);
-    onSelectKeyword(query);
-  };
+  const periodMeta = PERIODS.find((p) => p.id === period) ?? PERIODS[1];
+  const list = items ?? [];
+  const top10 = list.slice(0, 10);
+  const hero = top10[0];
+  const runners = top10.slice(1, 3);
+  const rest = top10.slice(3, 10);
 
-  // 카테고리 정의
-  const categories: { id: TrendCategory; label: string }[] = [
-    { id: "all", label: "🔥 전체" },
-    { id: "ai", label: "🤖 AI/LLM" },
-    { id: "code", label: "💻 개발/코드" },
-    { id: "business", label: "📈 비즈니스" },
-    { id: "academic", label: "🎓 학술/연구" },
-    { id: "trend", label: "🌟 트렌드" },
-  ];
+  // 급상승 TOP 3: 기간 앞쪽 절반 대비 뒤쪽 절반 증가율 순
+  const rising = top10
+    .filter((it): it is ClusteredKeyword & { growthRate: number } => it.growthRate !== null && it.growthRate > 0)
+    .sort((a, b) => b.growthRate - a.growthRate)
+    .slice(0, 3);
+  const maxGrowth = rising.length > 0 ? Math.min(rising[0].growthRate, 999) : 1;
 
-  // 순위 배지 디자인
-  const getRankBadgeStyle = (index: number) => {
-    switch (index) {
-      case 0:
-        return "bg-gradient-to-br from-amber-400 to-amber-600 text-amber-950 font-black shadow-md shadow-amber-500/25 ring-1 ring-amber-300/60";
-      case 1:
-        return "bg-gradient-to-br from-slate-200 to-slate-400 text-slate-900 font-extrabold shadow-sm ring-1 ring-slate-200/50";
-      case 2:
-        return "bg-gradient-to-br from-amber-700 to-amber-800 text-amber-100 font-extrabold shadow-sm ring-1 ring-amber-600/40";
-      default:
-        return "bg-muted/80 text-muted-foreground font-bold border border-border/40";
-    }
-  };
+  // 카테고리별 검색 비중
+  const totalCount = top10.reduce((sum, it) => sum + it.rawCount, 0);
+  const categoryTotals = new Map<TrendCategory, number>();
+  for (const it of top10) categoryTotals.set(it.category, (categoryTotals.get(it.category) ?? 0) + it.rawCount);
+  const categoryShares = [...categoryTotals.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([category, count]) => ({
+      category,
+      meta: categoryMeta(category),
+      pct: totalCount > 0 ? (count / totalCount) * 100 : 0,
+    }));
 
   return (
-    <div className="w-full max-w-4xl mx-auto mt-8 px-4">
-      {/* 헤더 섹션 */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 px-1">
-        <div className="flex items-center gap-2.5">
-          <div className="p-2 rounded-xl bg-gradient-to-br from-rose-500/20 via-amber-500/10 to-orange-500/20 border border-rose-500/30 text-rose-500 shadow-xs">
-            <Trophy className="w-4 h-4" />
+    <MotionConfig reducedMotion="user">
+      <div className="w-full max-w-5xl mx-auto mt-6 px-4 flex flex-col gap-4">
+        <LiveTicker items={list} updatedAt={updatedAt} onSelect={onSelectKeyword} />
+
+        {/* 섹션 헤더: 제목, 데모 표시, 기간 탭, LIVE, 기술 스펙, 새로고침 */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-lg font-extrabold tracking-tight text-foreground">지금 뜨는 주제</h2>
+            {includesDemo && (
+              <span
+                title="랭킹 일부는 시연용 시드 데이터입니다. 실제 검색이 쌓이면 자동으로 반영됩니다."
+                className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30"
+              >
+                데모 데이터 포함
+              </span>
+            )}
+            <AnimatePresence>
+              {isJustUpdated && (
+                <motion.span
+                  initial={{ opacity: 0, scale: 0.85 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.85 }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
+                >
+                  <Sparkles className="w-3 h-3" aria-hidden="true" /> 방금 갱신됨
+                </motion.span>
+              )}
+            </AnimatePresence>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-foreground tracking-tight flex items-center gap-2">
-                실시간 인기 검색어 & AI 트렌딩 랭킹
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
-                </span>
-              </h2>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <div role="group" aria-label="집계 기간" className="flex gap-0.5 p-0.5 rounded-xl bg-muted/70 border border-border/40">
+              {PERIODS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={period === p.id}
+                  onClick={() => setPeriod(p.id)}
+                  className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    period === p.id
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {p.tab}
+                </button>
+              ))}
             </div>
-            <p className="text-xs text-muted-foreground">
-              시간 감쇠(Time-decay) 가중치 & 유사 질의 클러스터링으로 집계된 실시간 핫 토픽
-            </p>
+
+            <button
+              type="button"
+              onClick={() => setIsAutoRefresh(!isAutoRefresh)}
+              aria-pressed={isAutoRefresh}
+              title={isAutoRefresh ? "자동 새로고침 일시정지" : "자동 새로고침 켜기"}
+              className={`h-9 flex items-center gap-1.5 px-2.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                isAutoRefresh
+                  ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/25"
+                  : "bg-card/60 text-muted-foreground border-border/60 hover:text-foreground"
+              }`}
+            >
+              <span className="relative flex h-2 w-2" aria-hidden="true">
+                {isAutoRefresh && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />}
+                <span className={`relative inline-flex rounded-full h-2 w-2 ${isAutoRefresh ? "bg-rose-500" : "bg-muted-foreground/40"}`} />
+              </span>
+              LIVE
+              {isAutoRefresh && <span className="font-mono tabular-nums min-w-[22px] text-right">{countdown}s</span>}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowAlgoModal(true)}
+              className="h-9 flex items-center gap-1.5 px-2.5 rounded-xl border border-border/60 bg-card/60 hover:bg-muted text-[11px] font-medium text-muted-foreground hover:text-foreground transition cursor-pointer"
+              title="랭킹 알고리즘 원리 보기"
+            >
+              <Cpu className="w-3.5 h-3.5 text-rose-500" aria-hidden="true" />
+              <span className="hidden sm:inline">기술 스펙</span>
+              <span className="sr-only sm:hidden">랭킹 알고리즘 원리 보기</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={isLoading}
+              aria-label="랭킹 새로고침"
+              className="h-9 w-9 flex items-center justify-center rounded-xl border border-border/60 bg-card/60 hover:bg-muted text-muted-foreground hover:text-foreground transition cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin text-rose-500" : ""}`} aria-hidden="true" />
+            </button>
           </div>
         </div>
 
-        {/* 상단 컨트롤 버튼 (라이브 자동 새로고침 토글, 주기 선택, 기술 스펙, 새로고침) */}
-        <div className="flex items-center gap-1.5 self-end sm:self-center flex-wrap">
-          {/* 방금 갱신됨 알림 배지 */}
-          <AnimatePresence>
-            {isJustUpdated && (
-              <motion.span
-                initial={{ opacity: 0, scale: 0.85 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.85 }}
-                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+        {/* 자동 새로고침 진행 막대 */}
+        {isAutoRefresh && (
+          <div className="w-full bg-muted/50 h-1 rounded-full overflow-hidden -mt-2" aria-hidden="true">
+            <div
+              className="h-full bg-rose-500 transition-all duration-1000 ease-linear rounded-full"
+              style={{ width: `${((REFRESH_SECONDS - countdown) / REFRESH_SECONDS) * 100}%` }}
+            />
+          </div>
+        )}
+
+        {items === null ? (
+          <BentoSkeleton />
+        ) : !hero ? (
+          <div className={`${CARD} p-8 text-center text-sm text-muted-foreground`}>아직 집계된 검색어가 없습니다.</div>
+        ) : (
+          <LayoutGroup>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3.5">
+              {/* 1위: 추이 그래프가 있는 큰 카드 */}
+              <motion.article
+                layoutId={`trend-${hero.normalizedKey}`}
+                layout="position"
+                className={`${CARD} md:col-span-2 md:row-span-2 p-5 sm:p-6 flex flex-col gap-4`}
               >
-                <Sparkles className="w-2.5 h-2.5" /> 방금 갱신됨
-              </motion.span>
-            )}
-          </AnimatePresence>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="w-8 h-8 rounded-xl bg-foreground text-background font-extrabold flex items-center justify-center">1</span>
+                  <RankDeltaBadge rankDelta={hero.rankDelta} />
+                  {hero.status === "hot" && (
+                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400 bg-rose-500/10 px-1.5 py-0.5 rounded-md border border-rose-500/20">
+                      <Flame className="w-3 h-3" aria-hidden="true" /> HOT
+                    </span>
+                  )}
+                  <span className={`text-xs font-semibold ${categoryMeta(hero.category).text}`}>{categoryMeta(hero.category).label}</span>
+                </div>
 
-          {/* LIVE 자동 새로고침 토글 버튼 */}
-          <div className="flex items-center rounded-xl bg-card/70 border border-border/60 p-0.5 shadow-2xs">
-            <button
-              onClick={() => setIsAutoRefresh(!isAutoRefresh)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
-                isAutoRefresh
-                  ? "bg-rose-500/10 text-rose-500 border border-rose-500/20"
-                  : "text-muted-foreground/80 hover:text-foreground"
-              }`}
-              title={isAutoRefresh ? "실시간 자동 새로고침 일시정지" : "실시간 자동 새로고침 켜기"}
-            >
-              <span className="relative flex h-2 w-2">
-                {isAutoRefresh && (
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectKeyword(hero.canonicalKeyword)}
+                    className="text-left group cursor-pointer"
+                  >
+                    <h3 className="text-2xl sm:text-[28px] font-extrabold tracking-tight leading-tight text-foreground group-hover:text-rose-500 transition-colors">
+                      {hero.canonicalKeyword}
+                      <ArrowUpRight className="inline w-5 h-5 ml-1 opacity-40 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
+                    </h3>
+                  </button>
+                  {hero.aiSummary && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{hero.aiSummary}</p>}
+                </div>
+
+                <div className="flex items-baseline gap-2">
+                  <span className="text-3xl font-extrabold tabular-nums text-foreground">{hero.rawCount.toLocaleString("ko-KR")}</span>
+                  <span className="text-xs text-muted-foreground">회 검색 · {periodMeta.span}</span>
+                </div>
+
+                {hero.sparkline.length > 1 && (
+                  <div className="flex-1 min-h-[110px] flex flex-col gap-1.5">
+                    <Sparkline
+                      variant="area"
+                      data={hero.sparkline}
+                      label={hero.canonicalKeyword}
+                      width={300}
+                      height={90}
+                      className="w-full flex-1 min-h-[100px]"
+                    />
+                    <div className="flex justify-between text-[11px] text-muted-foreground">
+                      <span>{periodMeta.start}</span>
+                      <span>지금</span>
+                    </div>
+                  </div>
                 )}
-                <span
-                  className={`relative inline-flex rounded-full h-2 w-2 ${
-                    isAutoRefresh ? "bg-rose-500" : "bg-muted-foreground/40"
-                  }`}
-                />
-              </span>
-              <span>LIVE</span>
-              {isAutoRefresh && (
-                <span className="font-mono text-[10px] opacity-80 min-w-[20px] text-right">
-                  {countdown}s
-                </span>
-              )}
-            </button>
 
-            {/* 주기 변경 드롭다운 / 토글 (15s / 30s / 60s) */}
-            {isAutoRefresh && (
-              <div className="relative">
-                <button
-                  onClick={() => setIsIntervalMenuOpen(!isIntervalMenuOpen)}
-                  className="px-1.5 py-1 rounded-md text-[10px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted/60 transition cursor-pointer flex items-center gap-0.5 border-l border-border/40 ml-0.5"
-                  title="새로고침 주기 변경"
-                >
-                  <span>{refreshInterval}s</span>
-                  <ChevronDown className="w-2.5 h-2.5 opacity-60" />
-                </button>
-
-                {isIntervalMenuOpen && (
-                  <div className="absolute right-0 top-full mt-1 z-30 bg-popover/95 backdrop-blur-md border border-border/80 rounded-xl shadow-lg p-1 min-w-[80px] flex flex-col gap-0.5">
-                    {[15, 30, 60].map((sec) => (
+                {hero.relatedQueries.length > 0 && (
+                  <div className="flex gap-1.5 flex-wrap">
+                    {hero.relatedQueries.slice(0, 4).map((rel) => (
                       <button
-                        key={sec}
-                        onClick={() => {
-                          setRefreshInterval(sec);
-                          setCountdown(sec);
-                          setIsIntervalMenuOpen(false);
-                        }}
-                        className={`px-2 py-1 text-left text-[11px] rounded-lg transition cursor-pointer flex items-center justify-between ${
-                          refreshInterval === sec
-                            ? "bg-rose-500/10 text-rose-500 font-bold"
-                            : "text-muted-foreground hover:text-foreground hover:bg-muted"
-                        }`}
+                        key={rel}
+                        type="button"
+                        onClick={() => onSelectKeyword(rel)}
+                        className="min-h-8 px-3 rounded-full border border-border/70 bg-muted/50 hover:bg-rose-500/10 hover:border-rose-500/30 hover:text-rose-600 dark:hover:text-rose-400 text-xs text-foreground transition cursor-pointer"
                       >
-                        <span>{sec}초</span>
-                        {refreshInterval === sec && <Check className="w-3 h-3" />}
+                        {rel}
                       </button>
                     ))}
                   </div>
                 )}
-              </div>
-            )}
-          </div>
+              </motion.article>
 
-          {/* 알고리즘 기술 스펙 버튼 */}
-          <button
-            onClick={() => setShowAlgoModal(true)}
-            className="flex items-center gap-1.5 px-2 py-1 rounded-lg border border-border/60 bg-card/60 hover:bg-muted text-[11px] font-medium text-muted-foreground hover:text-foreground transition-all duration-200 cursor-pointer shadow-xs"
-            title="랭킹 알고리즘 및 클러스터링 기술 원리 보기"
-          >
-            <Cpu className="w-3 h-3 text-rose-500" />
-            <span className="hidden sm:inline">기술 스펙</span>
-          </button>
-
-          {/* 수동 새로고침 버튼 */}
-          <button
-            onClick={handleManualRefresh}
-            disabled={isLoading}
-            className="p-1.5 rounded-lg border border-border/60 bg-card/60 hover:bg-muted text-muted-foreground hover:text-foreground transition-all duration-200 cursor-pointer disabled:opacity-50 shadow-xs"
-            title="랭킹 지금 즉시 새로고침"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin text-rose-500" : ""}`} />
-          </button>
-        </div>
-      </div>
-
-      {/* 필터 탭 바 (기간 선택 & 카테고리) */}
-      <div className="flex flex-col gap-2.5 mb-4 p-2.5 rounded-2xl bg-card/40 border border-border/50 backdrop-blur-xs">
-        {/* 기간 선택 (1H / 24H / 7D) */}
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <div className="flex items-center gap-1 p-0.5 rounded-xl bg-muted/60 border border-border/30 text-xs">
-            <button
-              onClick={() => setPeriod("1h")}
-              className={`flex items-center gap-1 px-3 py-1 rounded-lg font-medium transition cursor-pointer ${
-                period === "1h"
-                  ? "bg-background text-rose-500 font-semibold shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Zap className="w-3 h-3" />
-              지금 급상승 (1H)
-            </button>
-            <button
-              onClick={() => setPeriod("24h")}
-              className={`flex items-center gap-1 px-3 py-1 rounded-lg font-medium transition cursor-pointer ${
-                period === "24h"
-                  ? "bg-background text-rose-500 font-semibold shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Flame className="w-3 h-3" />
-              오늘 핫이슈 (24H)
-            </button>
-            <button
-              onClick={() => setPeriod("7d")}
-              className={`flex items-center gap-1 px-3 py-1 rounded-lg font-medium transition cursor-pointer ${
-                period === "7d"
-                  ? "bg-background text-rose-500 font-semibold shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Trophy className="w-3 h-3" />
-              주간 베스트 (7D)
-            </button>
-          </div>
-
-          {/* 인프라 상태 태그 */}
-          <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-muted-foreground/80 px-2 py-0.5 rounded-md bg-muted/30 border border-border/30">
-            <Server className="w-3 h-3 text-emerald-500" />
-            <span>엔진: {engineInfo?.infraMode === "redis_kv" ? "Vercel KV (Redis)" : "Edge LRU Engine"}</span>
-          </div>
-        </div>
-
-        {/* 카테고리 태그 칩 */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none text-xs">
-          {categories.map((cat) => (
-            <button
-              key={cat.id}
-              onClick={() => setCategory(cat.id)}
-              className={`px-2.5 py-1 rounded-lg text-xs whitespace-nowrap transition cursor-pointer ${
-                category === cat.id
-                  ? "bg-foreground/10 text-foreground font-semibold border border-foreground/20"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/50 border border-transparent"
-              }`}
-            >
-              {cat.label}
-            </button>
-          ))}
-        </div>
-
-        {/* 라이브 자동 새로고침 진행률 게이지 바 */}
-        {isAutoRefresh && (
-          <div className="w-full bg-muted/40 h-1 rounded-full overflow-hidden mt-0.5" title={`다음 자동 갱신까지 ${countdown}초 남음`}>
-            <div
-              className="h-full bg-gradient-to-r from-rose-500 to-amber-500 transition-all duration-1000 ease-linear rounded-full"
-              style={{
-                width: `${Math.min(100, Math.max(0, ((refreshInterval - countdown) / refreshInterval) * 100))}%`,
-              }}
-            />
-          </div>
-        )}
-      </div>
-
-      {/* 랭킹 그리드/리스트 */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-        <AnimatePresence mode="popLayout">
-          {items.slice(0, 10).map((item, idx) => {
-            const isExpanded = expandedCluster === item.normalizedKey;
-            const hasRelated = item.relatedQueries && item.relatedQueries.length > 1;
-
-            return (
-              <motion.div
-                key={item.normalizedKey || item.canonicalKeyword}
-                layout
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                transition={{ duration: 0.25, delay: idx * 0.02 }}
-                onClick={() => onSelectKeyword(item.canonicalKeyword)}
-                className="group relative flex flex-col p-3 rounded-2xl bg-card/60 hover:bg-card/90 border border-border/50 hover:border-theme/40 transition-all duration-200 cursor-pointer shadow-xs hover:shadow-md"
-              >
-                {/* 상단 행: 순위, 키워드, 배지, 스코어 */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 flex-1 min-w-0">
-                    {/* 순위 배지 & 변동(Rank Delta) 지표 */}
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <div
-                        className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs shrink-0 ${getRankBadgeStyle(
-                          idx
-                        )}`}
-                      >
-                        {idx + 1}
-                      </div>
-                      <RankDeltaBadge rankDelta={item.rankDelta} />
-                    </div>
-
-                    {/* 키워드 본문 */}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-semibold text-sm text-foreground group-hover:text-rose-500 transition-colors truncate">
-                          {item.canonicalKeyword}
-                        </span>
-
-                        {/* 상태 배지 */}
-                        {item.status === "hot" && (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-rose-500 bg-rose-500/10 px-1.5 py-0.2 rounded-md border border-rose-500/20">
-                            <Flame className="w-2.5 h-2.5 fill-rose-500" /> HOT
-                          </span>
-                        )}
-                        {item.status === "rising" && (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-500 bg-emerald-500/10 px-1.5 py-0.2 rounded-md border border-emerald-500/20">
-                            <TrendingUp className="w-2.5 h-2.5" /> +{(item.velocityScore * 100).toFixed(0)}%
-                          </span>
-                        )}
-                        {item.status === "new" && (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-cyan-500 bg-cyan-500/10 px-1.5 py-0.2 rounded-md border border-cyan-500/20">
-                            <Sparkles className="w-2.5 h-2.5" /> NEW
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 즉시 검색 아이콘 & 스코어 */}
-                  <div className="flex items-center gap-1 shrink-0 text-muted-foreground group-hover:text-rose-500 transition-colors">
-                    <span className="text-[10px] font-mono text-muted-foreground/70">
-                      {item.trendingScore.toFixed(0)} pts
+              {/* 2·3위 카드 */}
+              {runners.map((item, i) => (
+                <motion.button
+                  key={item.normalizedKey}
+                  layoutId={`trend-${item.normalizedKey}`}
+                  layout="position"
+                  type="button"
+                  onClick={() => onSelectKeyword(item.canonicalKeyword)}
+                  className={`${CARD} p-4 flex flex-col gap-2.5 text-left cursor-pointer group hover:border-rose-500/40 hover:shadow-md transition-[border-color,box-shadow]`}
+                >
+                  <div className="w-full flex items-center gap-1.5">
+                    <span
+                      className={`w-7 h-7 rounded-lg font-extrabold text-sm flex items-center justify-center ${
+                        i === 0 ? "bg-slate-300 text-slate-900" : "bg-amber-700 text-amber-50"
+                      }`}
+                    >
+                      {i + 2}
                     </span>
-                    <ArrowUpRight className="w-4 h-4 opacity-50 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
+                    <RankDeltaBadge rankDelta={item.rankDelta} />
+                    <span className={`ml-auto text-[11px] font-semibold ${categoryMeta(item.category).text}`}>
+                      {categoryMeta(item.category).label}
+                    </span>
                   </div>
+                  <span className="font-bold text-base leading-snug line-clamp-2 text-foreground group-hover:text-rose-500 transition-colors">
+                    {item.canonicalKeyword}
+                  </span>
+                  <div className="w-full mt-auto flex items-end justify-between gap-2">
+                    <span className="text-xl font-extrabold tabular-nums text-foreground">
+                      {item.rawCount.toLocaleString("ko-KR")}
+                      <span className="text-xs font-medium text-muted-foreground"> 회</span>
+                    </span>
+                    <Sparkline data={item.sparkline} label={item.canonicalKeyword} />
+                  </div>
+                </motion.button>
+              ))}
+
+              {/* 급상승 TOP 3 */}
+              <article className={`${CARD} md:col-span-2 p-4 sm:p-5 flex flex-col gap-3`}>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <TrendingUp className="w-4 h-4 text-rose-500" aria-hidden="true" />
+                  <h3 className="text-sm font-bold text-foreground">급상승 TOP 3</h3>
+                  <span className="text-xs text-muted-foreground">기간 앞쪽 절반 대비 검색 증가율</span>
                 </div>
-
-                {/* AI 맥락 1줄 설명 (Why It's Trending) */}
-                {item.aiSummary && (
-                  <p className="mt-1.5 text-xs text-muted-foreground/90 line-clamp-1 pl-8.5 font-normal">
-                    {item.aiSummary}
-                  </p>
-                )}
-
-                {/* 클러스터링된 유사 질의 및 연관 검색어 (Clustered Sub-queries) */}
-                {hasRelated && (
-                  <div className="mt-2 pl-8.5">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] text-muted-foreground/60 flex items-center gap-1">
-                        <Layers className="w-2.5 h-2.5 text-rose-500/70" /> 연관 검색어:
-                      </span>
-                      {item.relatedQueries.slice(0, isExpanded ? 6 : 2).map((rel, rIdx) => {
-                        const isClicked = activeClickedRel === rel;
-                        return (
-                          <button
-                            key={rIdx}
-                            type="button"
-                            onClick={(e) => handleSelectRelatedQuery(e, rel)}
-                            className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-lg border transition-all duration-150 cursor-pointer ${
-                              isClicked
-                                ? "bg-rose-500 text-white border-rose-500 scale-95 shadow-xs"
-                                : "bg-muted/50 hover:bg-rose-500/10 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 border-border/40 hover:border-rose-500/30"
-                            }`}
-                            title={`'${rel}' 클릭 시 즉시 검색으로 연동`}
-                          >
-                            <Search className={`w-2.5 h-2.5 ${isClicked ? "text-white" : "opacity-60 text-rose-500"}`} />
-                            <span className="font-medium">{rel}</span>
-                          </button>
-                        );
-                      })}
-
-                      {item.relatedQueries.length > 2 && (
+                {rising.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-2">이 기간에 검색이 늘고 있는 주제가 아직 없습니다.</p>
+                ) : (
+                  <ul className="flex flex-col gap-2.5">
+                    {rising.map((item) => (
+                      <li key={item.normalizedKey}>
                         <button
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setExpandedCluster(isExpanded ? null : item.normalizedKey);
-                          }}
-                          className="text-[10px] text-rose-500 font-semibold hover:underline flex items-center gap-0.5 cursor-pointer ml-0.5"
+                          onClick={() => onSelectKeyword(item.canonicalKeyword)}
+                          className="w-full flex items-center gap-2.5 text-left cursor-pointer group"
                         >
-                          {isExpanded ? (
-                            <>접기 <ChevronUp className="w-2.5 h-2.5" /></>
-                          ) : (
-                            <>+{item.relatedQueries.length - 2}개 연관어 <ChevronDown className="w-2.5 h-2.5" /></>
-                          )}
+                          <span className="w-36 sm:w-44 shrink-0 truncate text-[13px] font-semibold text-foreground group-hover:text-rose-500 transition-colors">
+                            {item.canonicalKeyword}
+                          </span>
+                          <span className="flex-1 h-2.5 rounded-full bg-muted overflow-hidden" aria-hidden="true">
+                            <motion.span
+                              className="block h-full rounded-full bg-rose-500"
+                              initial={{ width: 0 }}
+                              animate={{ width: `${Math.max(8, (Math.min(item.growthRate, 999) / maxGrowth) * 100)}%` }}
+                              transition={{ duration: 0.6, ease: "easeOut" }}
+                            />
+                          </span>
+                          <span className="w-14 shrink-0 text-right text-[13px] font-extrabold tabular-nums text-rose-600 dark:text-rose-400">
+                            {formatGrowth(item.growthRate)}
+                          </span>
                         </button>
-                      )}
-                    </div>
-                  </div>
+                      </li>
+                    ))}
+                  </ul>
                 )}
-              </motion.div>
-            );
-          })}
-        </AnimatePresence>
-      </div>
+              </article>
 
-      {/* 알고리즘 기술 스펙 안내 모달 */}
-      <AnimatePresence>
-        {showAlgoModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-xl bg-card border border-border rounded-3xl p-6 shadow-2xl relative max-h-[85vh] overflow-y-auto"
-            >
-              {/* 닫기 버튼 */}
-              <button
-                onClick={() => setShowAlgoModal(false)}
-                className="absolute top-5 right-5 p-1.5 rounded-full hover:bg-muted text-muted-foreground hover:text-foreground transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              {/* 4~10위 목록 */}
+              {rest.length > 0 && (
+                <article className={`${CARD} md:col-span-2 px-4 sm:px-5 py-2`}>
+                  <h3 className="sr-only">4위부터 10위</h3>
+                  <ol>
+                    {rest.map((item, i) => (
+                      <motion.li
+                        key={item.normalizedKey}
+                        layoutId={`trend-${item.normalizedKey}`}
+                        layout="position"
+                        className="border-b border-border/40 last:border-b-0"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSelectKeyword(item.canonicalKeyword)}
+                          className="w-full min-h-11 flex items-center gap-2.5 text-left cursor-pointer group"
+                        >
+                          <span className="w-5 font-extrabold tabular-nums text-accent">{i + 4}</span>
+                          <span className="w-10 shrink-0 flex">
+                            <RankDeltaBadge rankDelta={item.rankDelta} />
+                          </span>
+                          <span className="flex-1 min-w-0 truncate text-sm font-semibold text-foreground group-hover:text-rose-500 transition-colors">
+                            {item.canonicalKeyword}
+                          </span>
+                          <Sparkline data={item.sparkline} label={item.canonicalKeyword} width={72} height={24} />
+                          <span className="w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                            {item.rawCount.toLocaleString("ko-KR")}
+                          </span>
+                        </button>
+                      </motion.li>
+                    ))}
+                  </ol>
+                </article>
+              )}
 
-              {/* 모달 헤더 */}
-              <div className="flex items-center gap-2.5 mb-4">
-                <div className="p-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-500">
-                  <Cpu className="w-5 h-5" />
+              {/* 카테고리별 검색 비중 */}
+              <article className={`${CARD} md:col-span-2 p-4 sm:p-5 flex flex-col gap-3.5`}>
+                <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                  <h3 className="text-sm font-bold text-foreground">카테고리별 검색 비중</h3>
+                  <span className="text-xs text-muted-foreground">
+                    {periodMeta.span} · 총 {totalCount.toLocaleString("ko-KR")}회 · 토픽 {top10.length}개
+                  </span>
                 </div>
-                <div>
-                  <h3 className="text-lg font-bold text-foreground">
-                    스마트 트렌딩 랭킹 시스템 아키텍처
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    OmniSeek AI의 지능형 랭킹 가중치 및 검색어 군집화 기술 원리
+                <div className="flex h-3.5 rounded-full overflow-hidden gap-0.5" aria-hidden="true">
+                  {categoryShares.map((share) => (
+                    <motion.div
+                      key={share.category}
+                      className={share.meta.bar}
+                      initial={false}
+                      animate={{ width: `${share.pct}%` }}
+                      transition={{ duration: 0.5, ease: "easeOut" }}
+                    />
+                  ))}
+                </div>
+                <ul className="grid grid-cols-2 gap-x-4 gap-y-2">
+                  {categoryShares.map((share) => (
+                    <li key={share.category} className="flex items-center gap-2 text-[13px] text-foreground">
+                      <span className={`w-2.5 h-2.5 rounded-sm shrink-0 ${share.meta.bar}`} aria-hidden="true" />
+                      <span className="flex-1">{share.meta.label}</span>
+                      <span className="font-bold tabular-nums">{Math.round(share.pct)}%</span>
+                    </li>
+                  ))}
+                </ul>
+                {includesDemo && (
+                  <p className="mt-auto pt-3 border-t border-border/50 text-xs leading-relaxed text-muted-foreground">
+                    순위 일부는 시연용 시드 데이터입니다. 실제 검색이 쌓이면 같은 알고리즘(시간 감쇠 점수 + 유사 검색어 묶기)으로 자동 반영됩니다.
                   </p>
-                </div>
-              </div>
-
-              {/* 내용 섹션 1: 시간 감쇠 알고리즘 */}
-              <div className="space-y-4 text-xs">
-                <div className="p-4 rounded-2xl bg-muted/40 border border-border/50">
-                  <div className="flex items-center gap-2 font-bold text-sm text-foreground mb-1">
-                    <Clock className="w-4 h-4 text-amber-500" />
-                    1. 시간 감쇠(Time-decay) 가중치 스코어링
-                  </div>
-                  <p className="text-muted-foreground mb-2 leading-relaxed">
-                    단순 누적 카운트가 아닌, **Hacker News / Reddit 스타일의 중력 감쇠 공식**을 적용하여 오래된 검색의 가중치를 줄이고 최근 1~3시간 내의 검색 활동을 집중 포착합니다.
-                  </p>
-                  <div className="p-2.5 rounded-xl bg-background border border-border/60 font-mono text-[11px] text-theme">
-                    Weight(Δt) = 1 / [1 + (Δt / 3.0h) ^ 1.5]
-                  </div>
-                </div>
-
-                {/* 내용 섹션 2: 유사 검색어 클러스터링 */}
-                <div className="p-4 rounded-2xl bg-muted/40 border border-border/50">
-                  <div className="flex items-center gap-2 font-bold text-sm text-foreground mb-1">
-                    <Layers className="w-4 h-4 text-blue-500" />
-                    2. 유사 검색어 정규화 & N-gram 클러스터링
-                  </div>
-                  <p className="text-muted-foreground mb-2 leading-relaxed">
-                    불용어 및 조사를 제거하고 영한 음차 매핑(예: <code>딥시크</code> ➔ <code>deepseek</code>)을 수행한 뒤, **Bi-gram 토큰 Jaccard 유사도(역치 0.6)**를 산출하여 동일 주제의 질의를 하나의 대표 토픽으로 자동 통합합니다.
-                  </p>
-                  <div className="text-[11px] text-muted-foreground/80 space-y-1">
-                    <div>• <code>딥시크 V3 사용법</code> + <code>DeepSeek v3 벤치마크</code> ➔ <strong>DeepSeek V3</strong> 대표 토픽으로 합산</div>
-                  </div>
-                </div>
-
-                {/* 내용 섹션 3: 인프라 아키텍처 */}
-                <div className="p-4 rounded-2xl bg-muted/40 border border-border/50">
-                  <div className="flex items-center gap-2 font-bold text-sm text-foreground mb-1">
-                    <Server className="w-4 h-4 text-emerald-500" />
-                    3. Vercel KV (Redis) & 서버리스 하이브리드 인프라
-                  </div>
-                  <p className="text-muted-foreground leading-relaxed">
-                    서버리스 환경에서 초저지연 집계를 위해 **Vercel KV의 Redis Sorted Set (<code>ZINCRBY</code>)**과 연동할 수 있도록 설계되었으며, 독립 실행 및 로컬 환경에서도 무중단으로 동작하는 **In-Memory Sliding Window Fallback 엔진**을 갖추고 있습니다.
-                  </p>
-                </div>
-
-                {/* 내용 섹션 4: 실시간 순위 변동(Rank Delta) 지표 엔진 */}
-                <div className="p-4 rounded-2xl bg-muted/40 border border-border/50">
-                  <div className="flex items-center gap-2 font-bold text-sm text-foreground mb-1">
-                    <TrendingUp className="w-4 h-4 text-rose-500" />
-                    4. 실시간 순위 변동(Rank Delta) 추적 엔진
-                  </div>
-                  <p className="text-muted-foreground mb-2.5 leading-relaxed">
-                    실시간 가중치 스코어와 직전 비교 스냅샷(1H: 15분 전, 24H: 1시간 전, 7D: 24시간 전)의 순위를 다이나믹하게 대조하여 순위 변동을 실시간 판별 및 시각화합니다.
-                  </p>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                    <div className="p-2 rounded-xl bg-background border border-border/60 flex items-center gap-1.5">
-                      <span className="text-rose-500 font-bold">▲ N</span>
-                      <span className="text-muted-foreground">순위 상승</span>
-                    </div>
-                    <div className="p-2 rounded-xl bg-background border border-border/60 flex items-center gap-1.5">
-                      <span className="text-blue-500 font-bold">▼ N</span>
-                      <span className="text-muted-foreground">순위 하락</span>
-                    </div>
-                    <div className="p-2 rounded-xl bg-background border border-border/60 flex items-center gap-1.5">
-                      <span className="text-amber-500 font-bold">NEW</span>
-                      <span className="text-muted-foreground">신규 진입</span>
-                    </div>
-                    <div className="p-2 rounded-xl bg-background border border-border/60 flex items-center gap-1.5">
-                      <span className="text-muted-foreground font-bold">-</span>
-                      <span className="text-muted-foreground">순위 유지</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 하단 닫기 버튼 */}
-              <div className="mt-6 flex justify-end">
-                <button
-                  onClick={() => setShowAlgoModal(false)}
-                  className="px-4 py-2 rounded-xl bg-foreground text-background font-semibold text-xs hover:opacity-90 transition cursor-pointer"
-                >
-                  확인 완료
-                </button>
-              </div>
-            </motion.div>
-          </div>
+                )}
+              </article>
+            </div>
+          </LayoutGroup>
         )}
-      </AnimatePresence>
+
+        <AlgorithmModal open={showAlgoModal} onClose={() => setShowAlgoModal(false)} />
+      </div>
+    </MotionConfig>
+  );
+}
+
+/** 첫 조회 전 자리 표시용 뼈대 */
+function BentoSkeleton() {
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-4 gap-3.5" aria-hidden="true">
+      <div className={`${CARD} md:col-span-2 md:row-span-2 h-80 animate-pulse`} />
+      <div className={`${CARD} h-36 animate-pulse`} />
+      <div className={`${CARD} h-36 animate-pulse`} />
+      <div className={`${CARD} md:col-span-2 h-36 animate-pulse`} />
     </div>
   );
 }

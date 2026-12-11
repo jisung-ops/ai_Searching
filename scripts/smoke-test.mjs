@@ -49,6 +49,20 @@ await check("GET /api/trending 랭킹 조회", async () => {
   expect(Array.isArray(data.items) && data.items.length > 0, "items 배열이 비어 있습니다");
 });
 
+await check("GET /api/trending 시각화 필드(스파크라인·증가율·데모 표시)", async () => {
+  for (const period of ["1h", "24h", "7d"]) {
+    const res = await fetch(`${BASE}/api/trending?period=${period}&category=all`);
+    expect(res.status === 200, `${period}: HTTP ${res.status}`);
+    const data = await json(res);
+    expect(typeof data.includesDemoData === "boolean", `${period}: includesDemoData 누락`);
+    for (const it of data.items) {
+      expect(Array.isArray(it.sparkline) && it.sparkline.length === 12, `${period} ${it.canonicalKeyword}: sparkline 12구간 아님`);
+      expect(it.growthRate === null || typeof it.growthRate === "number", `${period}: growthRate 형식 오류`);
+      expect(typeof it.isDemo === "boolean", `${period}: isDemo 누락`);
+    }
+  }
+});
+
 await check("POST /api/trending 정상 검색어 기록", async () => {
   const res = await fetch(`${BASE}/api/trending`, {
     method: "POST",

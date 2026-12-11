@@ -33,6 +33,7 @@ export async function GET(request: NextRequest) {
       category: category.value,
       totalQueriesTracked,
       items,
+      includesDemoData: items.some((item) => item.isDemo),
       engineInfo: {
         algorithm: "Hacker News Time-Decay Gravity (γ=1.5, τ=3.0h)",
         decayFactor: 1.5,
