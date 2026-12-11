@@ -39,7 +39,7 @@ TAVILY_API_KEY=your_tavily_api_key
 | 변수 | 필수 | 설명 |
 |---|---|---|
 | `GEMINI_API_KEY` | 선택 | Gemini 답변 생성용 키. `GOOGLE_GENERATIVE_AI_API_KEY`로 넣어도 됩니다. 없으면 Fallback 답변을 사용합니다. |
-| `TAVILY_API_KEY` | 선택 | 실제 웹 검색용 키. 없으면 모의 검색 결과를 사용합니다. |
+| `TAVILY_API_KEY` | 사실상 필수 | 실제 웹 검색용 키. 없으면 실제 검색 없이 가짜 모의 결과가 쓰여 답변이 AI 자체 지식에만 의존하고 출처 인용도 붙지 않습니다. |
 | `KV_REST_API_URL` / `UPSTASH_REDIS_REST_URL` / `REDIS_URL` | 선택 | 설정하면 랭킹 API 응답의 `infraMode` 값이 `redis_kv`로 표시됩니다. **현재 데이터는 어느 경우든 인메모리에 저장됩니다.** |
 | `SMOKE_BASE_URL` | 선택 | 스모크 테스트 대상 서버 주소 (기본값 `http://localhost:3100`) |
 | `SMOKE_CHAT` | 선택 | `1`로 설정하면 스모크 테스트가 AI 비용이 드는 `/api/chat`까지 호출합니다. |
@@ -73,9 +73,14 @@ npm run smoke              # SMOKE_CHAT=1 을 주면 /api/chat 도 검사
 ## ✨ 주요 기능
 
 ### 검색과 답변
-- **실시간 웹 검색**: Tavily API로 검색한 결과를 답변 근거로 사용합니다.
-- **포커스 모드**: 전체 웹 / 학술(arXiv, Wikipedia 등) / 코드(GitHub, StackOverflow 등) / 소셜·유튜브로 검색 범위를 좁히고, 모드에 맞는 어조로 답합니다.
-- **프로(심층 탐구) 모드**: AI가 키워드를 스스로 도출해 여러 번 검색하고 교차 검증한 뒤 보고서를 작성합니다. 검색당 결과 수도 3개에서 5개로 늘어납니다.
+- **실시간 웹 검색** ([tavily.ts](src/lib/search/tavily.ts)): Gemini가 검색이 필요하다고 판단하면 `searchWeb` 도구로 Tavily API를 호출하고, 그 결과를 근거로 답합니다. **`TAVILY_API_KEY`가 없으면 실제 검색 없이 임시(가짜) 결과가 쓰이므로 반드시 설정하세요.**
+  - 결과 수: 일반 모드 5개(`basic`, 1크레딧), 프로 모드 8개(`advanced`, 2크레딧). 출처마다 본문 최대 3문단(`chunks_per_source`)을 받고, 결과 1개당 1,500자에서 자릅니다.
+  - 게시일(`publishedDate`)을 함께 받아 최신 정보를 우선하게 합니다. 모델이 뉴스 토픽(`topic: news`)과 기간 필터(`recency`: day/week/month/year)를 직접 고를 수 있습니다.
+  - 한국어 질문은 한국 결과를 우선합니다(`country: south korea`).
+  - Tavily 호출은 10초(프로 15초)에서 끊고, 실패하면 가짜 결과 대신 검색 실패 사실을 모델에 알려 사용자에게 밝히게 합니다.
+- **출처 인용 번호**: 검색 결과마다 `citation` 번호를 붙이고(같은 URL은 같은 번호), 모델이 본문에 `[번호]`로 인용합니다. 화면은 이 번호 순서로 출처를 정렬해([citations.ts](src/lib/search/citations.ts)) `[n]`이 항상 n번째 출처를 가리킵니다.
+- **포커스 모드**: 전체 웹 / 학술(arXiv, Wikipedia, RISS 등) / 코드(GitHub, StackOverflow, velog 등) / 소셜(Reddit, YouTube, X 등)에 맞는 도메인을 Tavily `include_domains`(`prefer` 모드)로 우선하고, 모드에 맞는 어조로 답합니다.
+- **프로(심층 탐구) 모드**: AI가 키워드를 스스로 도출해 여러 번 검색하고 교차 검증한 뒤 보고서를 작성합니다.
 - **검색 횟수 상한과 답변 보장** ([search-policy.ts](src/lib/chat/search-policy.ts)): 웹 검색은 일반 모드 최대 2회, 프로 모드 최대 4회까지 허용합니다. 상한에 도달하거나 마지막 단계가 되면 `prepareStep`에서 도구 사용을 막아(`toolChoice: "none"`) 반드시 답변 텍스트를 작성하게 합니다. 이전에는 모델이 단계를 모두 검색에 써서 답변 없이 끝나는 경우가 있었습니다.
 - **현재 날짜 인식**: 시스템 프롬프트에 한국 시간 기준 오늘 날짜를 넣어, "최신·올해·오늘" 같은 질문을 실제 날짜 기준으로 해석하고 검색어에도 올해 연도를 쓰게 합니다.
 - **스트리밍 답변**: Vercel AI SDK의 `smoothStream`으로 글자가 자연스럽게 출력됩니다. API 오류 시에도 UI Message Stream 형식의 Fallback 응답으로 화면이 비지 않게 합니다.
@@ -189,6 +194,9 @@ src/
     ├── chat/
     │   ├── validation.ts        # 채팅 요청 메시지 개수·길이 검증
     │   └── search-policy.ts     # 검색 횟수 상한·답변 강제, 현재 날짜 안내
+    ├── search/
+    │   ├── tavily.ts            # Tavily 요청 구성·응답 정리·인용 번호
+    │   └── citations.ts         # 화면 출처를 인용 번호 순으로 정렬
     ├── security/
     │   ├── safe-fetch.ts        # SSRF 방어 fetch
     │   └── rate-limit.ts        # IP별 요청 횟수 제한
@@ -198,6 +206,7 @@ tests/
 ├── chat-validation.test.mjs
 ├── rate-limit.test.mjs
 ├── search-policy.test.mjs
+├── tavily.test.mjs
 ├── safe-fetch.test.mjs
 └── trending.test.mjs
 scripts/

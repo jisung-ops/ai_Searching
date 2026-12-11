@@ -5,18 +5,10 @@ import { assertSafeUrl, safeFetchText, UnsafeUrlError } from "@/lib/security/saf
 import { getClientIp, getRateLimiter, RATE_LIMITS } from "@/lib/security/rate-limit";
 import { MAX_CHAT_BODY_BYTES, parseChatBody } from "@/lib/chat/validation";
 import { buildDateContext, buildSearchRules, maxSteps, shouldForceAnswer } from "@/lib/chat/search-policy";
-
-interface TavilyRawResult {
-  title: string;
-  url: string;
-  content: string;
-  [key: string]: unknown;
-}
-
-interface TavilyRawImage {
-  url?: string;
-  description?: string;
-}
+import {
+  buildTavilyRequest, CitationRegistry, normalizeTavilyResponse, RECENCY_VALUES, searchFailure,
+  TAVILY_ENDPOINT, TOPIC_VALUES,
+} from "@/lib/search/tavily";
 
 // API Route limits configuration
 export const maxDuration = 30;
@@ -305,7 +297,7 @@ export async function POST(req: Request) {
 
     // Add instructions for inline citations, knowledge fallback & Naver Map image local place recommendations
     systemPrompt += `\n\n[출처 인용, 지식 보완 및 정보 답변 필수 규칙]
-1. 답변 내용 중 웹 검색 결과에서 얻은 사실을 언급할 때는 인라인 인용 링크(\`[1](url)\`)를 표시하십시오.
+1. 웹 검색 결과에서 얻은 사실을 쓸 때는 그 문장 끝에 해당 결과의 \`citation\` 번호를 \`[번호]\` 형식으로 반드시 표시하십시오 (예: "아이폰 17은 9월에 출시되었습니다 [2]."). 여러 출처면 \`[1][3]\`처럼 이어 쓰십시오. 검색 결과에 없는 번호를 지어내지 마십시오. 검색 결과의 \`publishedDate\`를 보고 최신 정보를 우선하십시오. 검색 결과에 \`error\`가 있으면 검색에 실패했다는 사실을 사용자에게 알리십시오.
 2. 사용자가 날씨, 기후, 기온, 비/눈, 일반 지식에 대해 질문하는 경우, 반드시 질문 의도에 맞는 날씨 및 기상 예보 정보만 정밀하게 전달하십시오. 절대로 날씨 질문에 맛집이나 식당 정보를 추천하는 엉뚱한 답변을 해서는 안 됩니다.
 3. 사용자가 특정 지역의 '맛집, 식당, 카페, 음식점 추천'을 명시적으로 요청하는 경우에만 맛집 리스트를 추천하십시오.
 4. [멀티턴 대화 연속성 규칙] 이전 질문에서 날씨/정보를 물어보고 지역을 되물은 후 사용자가 지역(예: "매탄동이야", "서울", "부산" 등)만 짧게 답변한 경우, 반드시 이전 질문(날씨 예보)과 결합하여 해당 지역의 구체적인 날씨 예보(기온, 날씨 상태, 강수확률, 미세먼지)를 완벽하게 검색하여 답변하십시오.
@@ -339,7 +331,7 @@ ${c.content}
    - **상세 분석 및 메커니즘**: 동작 원리, 핵심 이론 또는 상세 기술적 특징 분석
    - **장단점 및 쟁점 비교**: 다각적 의견 분석, 장단점 표(table) 또는 최신 비교 벤치마크
    - **실무 권장 사항 & 종합 제언**: 실제 도입 또는 실무에 즉시 적용할 수 있는 조언 및 결론
-5. 답변 전반에 걸쳐 참고한 출처 정보를 자연스럽고 논리적인 흐름으로 결합하여 서술해 주십시오. (이 때도 출처 인용 규칙을 엄격히 준수하여 [숫자](url) 형식을 적용하십시오.)
+5. 답변 전반에 걸쳐 참고한 출처 정보를 자연스럽고 논리적인 흐름으로 결합하여 서술해 주십시오. (이 때도 출처 인용 규칙을 엄격히 준수하여 검색 결과의 citation 번호를 [번호] 형식으로 표시하십시오.)
 `;
     }
 
@@ -436,144 +428,47 @@ ${c.content}
     // Actual streaming using Vercel AI SDK and Google Gemini
     try {
       const googleProvider = createGoogleGenerativeAI({ apiKey: activeApiKey });
+      // 이번 답변 안에서 검색 결과 URL별 인용 번호를 매김 (화면의 [n] 출처 번호와 일치)
+      const citations = new CitationRegistry();
       const result = await streamText({
         model: googleProvider(CHAT_MODEL),
         messages: formattedMessages,
         system: systemPrompt,
         tools: {
           searchWeb: tool({
-            description: "Search the web for real-time local and global information on a topic",
+            description: "Search the web for real-time local and global information. Each result has a `citation` number: cite it in the answer as [number].",
             inputSchema: z.object({
-              query: z.string().describe("The search query to run"),
+              query: z.string().describe("The search query to run. Use the current year from the system prompt when a year is needed."),
+              recency: z.enum(RECENCY_VALUES).optional().describe("Only include results published within this period. Use for 'latest', 'today', 'this week' style questions."),
+              topic: z.enum(TOPIC_VALUES).optional().describe("Use 'news' for current events and news questions, otherwise 'general'."),
             }),
-            execute: async ({ query }) => {
+            execute: async ({ query, recency, topic }) => {
               const tavilyApiKey = process.env.TAVILY_API_KEY;
-              
-              // Build custom search query based on focusMode
-              let modifiedQuery = query;
-              if (focusMode === "academic") {
-                modifiedQuery = `${query} site:edu OR site:org OR site:wikipedia.org OR site:arxiv.org OR site:researchgate.net`;
-              } else if (focusMode === "code") {
-                modifiedQuery = `${query} site:stackoverflow.com OR site:github.com OR site:dev.to OR site:medium.com OR site:npmjs.com`;
-              } else if (focusMode === "social") {
-                modifiedQuery = `${query} site:reddit.com OR site:youtube.com OR site:twitter.com`;
-              }
-
               const hasKorean = /[가-힣]/.test(query);
 
               if (tavilyApiKey) {
                 try {
-                  const res = await fetch("https://api.tavily.com/search", {
+                  const res = await fetch(TAVILY_ENDPOINT, {
                     method: "POST",
                     headers: {
                       "Content-Type": "application/json",
                       "Authorization": `Bearer ${tavilyApiKey}`,
                     },
-                    body: JSON.stringify({
-                      query: modifiedQuery,
-                      max_results: isProMode ? 5 : 3,
-                      include_images: true,
-                      include_image_descriptions: true
-                    }),
+                    body: JSON.stringify(buildTavilyRequest(query, { focusMode, isProMode, recency, topic })),
+                    // Tavily가 느려도 답변 전체가 멈추지 않도록 시간 제한
+                    signal: AbortSignal.timeout(isProMode ? 15_000 : 10_000),
                   });
-
-                  const rawResults: (TavilyRawResult & { isGlobal?: boolean })[] = [];
-                  const rawImages: (string | TavilyRawImage)[] = [];
-
-                  if (res.ok) {
-                    const data = await res.json();
-                    if (Array.isArray(data.results)) {
-                      data.results.forEach((r: TavilyRawResult) => {
-                        rawResults.push({
-                          ...r,
-                          // 한글이 없는 결과는 해외 출처로 표시
-                          isGlobal: !(/[가-힣]/.test(String(r.title || "") + String(r.content || "")))
-                        });
-                      });
-                    }
-                    if (Array.isArray(data.images)) rawImages.push(...data.images);
+                  if (!res.ok) {
+                    console.error(`Tavily Search API HTTP ${res.status}:`, (await res.text()).slice(0, 300));
+                    return searchFailure(`HTTP ${res.status}`);
                   }
-
-                  const seenUrls = new Set<string>();
-                  const results: { title: string; url: string; content: string; site: string; isGlobal?: boolean }[] = [];
-                  rawResults.forEach((r) => {
-                    if (r.url && !seenUrls.has(r.url)) {
-                      seenUrls.add(r.url);
-                      results.push({
-                        title: r.title || "",
-                        url: r.url,
-                        content: r.content || "",
-                        site: new URL(r.url).hostname.replace("www.", ""),
-                        isGlobal: r.isGlobal
-                      });
-                    }
-                  });
-
-                  // Extract videos from search results
-                  const videos: { url: string; videoUrl: string; embedUrl: string; title: string; description: string; duration: string; site: string }[] = [];
-                  rawResults.forEach((r) => {
-                    const url = r.url;
-                    let embedUrl = "";
-                    const videoUrl = url;
-                    
-                    if (url.includes("youtube.com/watch") || url.includes("youtu.be")) {
-                      let videoId = "";
-                      try {
-                        if (url.includes("youtube.com/watch")) {
-                          const urlObj = new URL(url);
-                          videoId = urlObj.searchParams.get("v") || "";
-                        } else if (url.includes("youtu.be")) {
-                          videoId = url.split("/").pop()?.split("?")[0] || "";
-                        }
-                      } catch (err) {
-                        console.error("Error parsing YouTube URL:", err);
-                      }
-                      
-                      if (videoId) {
-                        embedUrl = `https://www.youtube.com/embed/${videoId}`;
-                        const thumbnailUrl = `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
-                        videos.push({
-                          url: thumbnailUrl,
-                          videoUrl,
-                          embedUrl,
-                          title: r.title || "",
-                          description: r.content || "",
-                          duration: "동영상",
-                          site: "youtube.com"
-                        });
-                      }
-                    } else if (url.includes("vimeo.com")) {
-                      const videoId = url.split("/").pop()?.split("?")[0] || "";
-                      if (videoId) {
-                        embedUrl = `https://player.vimeo.com/video/${videoId}`;
-                        videos.push({
-                          url: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=60",
-                          videoUrl,
-                          embedUrl,
-                          title: r.title || "",
-                          description: r.content || "",
-                          duration: "동영상",
-                          site: "vimeo.com"
-                        });
-                      }
-                    }
-                  });
-
-                  const images = rawImages.map((img) => {
-                    if (typeof img === "string") {
-                      return { url: img, description: "" };
-                    }
-                    return {
-                      url: img.url || "",
-                      description: img.description || "",
-                    };
-                  }).filter((img) => img.url);
-
-                return { results, images, videos };
-              } catch (e) {
-                console.error("Tavily Search API error:", e);
+                  return normalizeTavilyResponse(await res.json(), citations);
+                } catch (e) {
+                  const timedOut = e instanceof Error && e.name === "TimeoutError";
+                  console.error("Tavily Search API error:", timedOut ? "시간 초과" : e);
+                  return searchFailure(timedOut ? "시간 초과" : "연결 오류");
+                }
               }
-            }
 
             // Fallback dynamic mock search if no Tavily API Key
             // Include mock global cross-lingual results if query is Korean

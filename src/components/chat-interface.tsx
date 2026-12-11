@@ -8,6 +8,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AnimatePresence, motion } from "framer-motion";
 import InteractiveChart from "./interactive-chart";
+import { orderSourcesForCitation } from "@/lib/search/citations";
 
 interface ChatInterfaceProps {
   messages: UIMessage[];
@@ -39,12 +40,15 @@ const parseMessageText = (text: string) => {
     .map((line) => line.replace(/^[-*•\d+\.\s]+/, "").trim())
     .filter((line) => line.length > 0);
 
+  // 모델이 프롬프트 예시를 따라 질문 전체를 [ ]로 감싸는 경우가 있어 벗겨냄
+  const unwrap = (s: string) => s.trim().replace(/^\[([^\[\]]+)\]$/, "$1").trim();
+
   const followups = rawLines.map((line) => {
     const categoryMatch = line.match(/^\[(concept|apply|warning|general)\]\s*(.*)/i);
     if (categoryMatch) {
       return {
         category: categoryMatch[1].toLowerCase(),
-        text: categoryMatch[2].trim()
+        text: unwrap(categoryMatch[2])
       };
     }
     return {
@@ -1814,14 +1818,8 @@ export default function ChatInterface({
             return [];
           });
           
-          const uniqueUrls = new Set();
-          const sources = rawSources.filter((src) => {
-            if (src && src.url && !uniqueUrls.has(src.url)) {
-              uniqueUrls.add(src.url);
-              return true;
-            }
-            return false;
-          });
+          // URL 중복 제거 후 서버가 붙인 인용 번호 순서로 정렬 ([n] = n번째 출처)
+          const sources = orderSourcesForCitation(rawSources);
 
           // Extract images from search tool output
           const rawImages = searchParts.flatMap((part) => {
