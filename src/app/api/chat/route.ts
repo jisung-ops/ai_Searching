@@ -9,6 +9,7 @@ import {
   buildTavilyRequest, CitationRegistry, normalizeTavilyResponse, RECENCY_VALUES, searchFailure,
   TAVILY_ENDPOINT, TOPIC_VALUES,
 } from "@/lib/search/tavily";
+import { inferSearchScope, mergeSearchScope } from "@/lib/search/recency";
 
 // API Route limits configuration
 export const maxDuration = 30;
@@ -430,6 +431,8 @@ ${c.content}
       const googleProvider = createGoogleGenerativeAI({ apiKey: activeApiKey });
       // 이번 답변 안에서 검색 결과 URL별 인용 번호를 매김 (화면의 [n] 출처 번호와 일치)
       const citations = new CitationRegistry();
+      // 사용자 질문의 시간 표현으로 검색 기간·뉴스 토픽 추론
+      const inferredScope = inferSearchScope(userQuery);
       const result = await streamText({
         model: googleProvider(CHAT_MODEL),
         messages: formattedMessages,
@@ -454,7 +457,12 @@ ${c.content}
                       "Content-Type": "application/json",
                       "Authorization": `Bearer ${tavilyApiKey}`,
                     },
-                    body: JSON.stringify(buildTavilyRequest(query, { focusMode, isProMode, recency, topic })),
+                    // 모델이 기간·뉴스 옵션을 놓쳐도 질문 속 시간 표현("이번 주", "오늘" 등)으로 보완
+                    body: JSON.stringify(buildTavilyRequest(query, {
+                      focusMode,
+                      isProMode,
+                      ...mergeSearchScope({ recency, topic }, inferredScope),
+                    })),
                     // Tavily가 느려도 답변 전체가 멈추지 않도록 시간 제한
                     signal: AbortSignal.timeout(isProMode ? 15_000 : 10_000),
                   });

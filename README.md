@@ -76,6 +76,18 @@ npm run smoke              # SMOKE_CHAT=1 을 주면 /api/chat 도 검사
 - **실시간 웹 검색** ([tavily.ts](src/lib/search/tavily.ts)): Gemini가 검색이 필요하다고 판단하면 `searchWeb` 도구로 Tavily API를 호출하고, 그 결과를 근거로 답합니다. **`TAVILY_API_KEY`가 없으면 실제 검색 없이 임시(가짜) 결과가 쓰이므로 반드시 설정하세요.**
   - 결과 수: 일반 모드 5개(`basic`, 1크레딧), 프로 모드 8개(`advanced`, 2크레딧). 출처마다 본문 최대 3문단(`chunks_per_source`)을 받고, 결과 1개당 1,500자에서 자릅니다.
   - 게시일(`publishedDate`)을 함께 받아 최신 정보를 우선하게 합니다. 모델이 뉴스 토픽(`topic: news`)과 기간 필터(`recency`: day/week/month/year)를 직접 고를 수 있습니다.
+  - **기간 필터 자동 적용** ([recency.ts](src/lib/search/recency.ts)): 모델이 옵션을 놓쳐도 서버가 질문 속 시간 표현을 보고 필터를 겁니다. 모델 선택과 겹치면 더 좁은 기간을 씁니다.
+
+    | 질문 표현 | 기간 필터 |
+    |---|---|
+    | 오늘, 방금, 실시간, 속보, today | 하루 |
+    | 이번 주, 금주, 어제, 그저께, this week | 1주일 |
+    | 이번 달, 지난주, this month | 1개월 |
+    | 올해, 금년, this year | 1년 |
+    | 최근·요즘 + 뉴스 질문 | 1개월 |
+
+    "뉴스·소식·속보·헤드라인"이 있으면 뉴스 토픽으로 검색합니다. "오늘날", 뉴스가 아닌 질문의 "최근·요즘"처럼 막연한 표현에는 필터를 걸지 않습니다.
+  - 한국어 질문은 첫 검색을 한국어로 하고, 막연한 단어("this week", "news")만으로 검색하지 않도록 모델에 지시합니다.
   - 한국어 질문은 한국 결과를 우선합니다(`country: south korea`).
   - Tavily 호출은 10초(프로 15초)에서 끊고, 실패하면 가짜 결과 대신 검색 실패 사실을 모델에 알려 사용자에게 밝히게 합니다.
 - **출처 인용 번호**: 검색 결과마다 `citation` 번호를 붙이고(같은 URL은 같은 번호), 모델이 본문에 `[번호]`로 인용합니다. 화면은 이 번호 순서로 출처를 정렬해([citations.ts](src/lib/search/citations.ts)) `[n]`이 항상 n번째 출처를 가리킵니다.
@@ -196,6 +208,7 @@ src/
     │   └── search-policy.ts     # 검색 횟수 상한·답변 강제, 현재 날짜 안내
     ├── search/
     │   ├── tavily.ts            # Tavily 요청 구성·응답 정리·인용 번호
+    │   ├── recency.ts           # 질문 속 시간 표현 → 기간 필터·뉴스 토픽
     │   └── citations.ts         # 화면 출처를 인용 번호 순으로 정렬
     ├── security/
     │   ├── safe-fetch.ts        # SSRF 방어 fetch
@@ -205,6 +218,7 @@ tests/
 ├── setup/resolve-ts.mjs         # 테스트용 TS import 해석 훅 (@/ 별칭 지원)
 ├── chat-validation.test.mjs
 ├── rate-limit.test.mjs
+├── recency.test.mjs
 ├── search-policy.test.mjs
 ├── tavily.test.mjs
 ├── safe-fetch.test.mjs
