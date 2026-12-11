@@ -27,6 +27,31 @@ export interface ClusteredKeyword {
   isDemo: boolean;           // 시연용 시드 데이터로 시작한 토픽인지
 }
 
+/** 외부 실시간 트렌드(Google 트렌드)의 관련 뉴스 */
+export interface LiveTrendNews {
+  title: string;
+  url: string;
+  source: string;
+  picture: string | null;
+}
+
+/** 외부 실시간 트렌드 한 항목 (Google 트렌드 한국 급상승 검색어) */
+export interface LiveTrend {
+  title: string;
+  trafficLabel: string;   // 원문 검색량 표기 (예: "2000+")
+  traffic: number;        // 정렬·막대 길이용 숫자 (예: 2000)
+  startedAt: number | null; // 급상승이 시작된 시각 (ms)
+  picture: string | null;
+  news: LiveTrendNews[];
+  rankDelta?: RankDelta;  // 직전 수집 대비 순위 변동 (첫 수집이면 없음)
+}
+
+export interface LiveTrendsResponse {
+  source: "google_trends" | "unavailable";
+  fetchedAt: number | null; // 마지막으로 성공한 수집 시각 (ms)
+  items: LiveTrend[];
+}
+
 export interface TrendingResponse {
   period: TimePeriod;
   category: TrendCategory;

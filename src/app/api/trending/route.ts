@@ -2,19 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { trendingStore } from "@/lib/trending/store";
 import { TrendingResponse } from "@/lib/trending/types";
 import { MAX_BODY_BYTES, parseFilterCategory, parsePeriod, parseRecordBody } from "@/lib/trending/validation";
-import { getClientIp, getRateLimiter, RATE_LIMITS, type RateLimitRule } from "@/lib/security/rate-limit";
+import { RATE_LIMITS } from "@/lib/security/rate-limit";
+import { rateLimitResponse } from "@/lib/security/rate-limit-response";
 
 // 참고: 랭킹 삭제/초기화(DELETE) 엔드포인트는 인증 없이 누구나 호출할 수 있어 제거했습니다.
-
-/** IP별 요청 횟수 제한. 초과하면 429 응답을, 허용되면 null을 돌려줌 */
-function rateLimitResponse(request: NextRequest, name: string, rule: RateLimitRule): NextResponse | null {
-  const result = getRateLimiter(name, rule).check(getClientIp(request.headers));
-  if (result.allowed) return null;
-  return NextResponse.json(
-    { error: `요청이 너무 많습니다. ${result.retryAfterSeconds}초 후에 다시 시도해 주세요.` },
-    { status: 429, headers: { "Retry-After": String(result.retryAfterSeconds) } },
-  );
-}
 
 export async function GET(request: NextRequest) {
   const limited = rateLimitResponse(request, "trending-get", RATE_LIMITS.trendingGet);

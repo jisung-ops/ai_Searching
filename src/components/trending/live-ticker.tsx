@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
-import type { ClusteredKeyword } from "@/lib/trending/types";
+import type { RankDelta } from "@/lib/trending/types";
 import RankDeltaBadge from "./rank-delta-badge";
 
 /** 다음 순위로 넘어가는 간격 */
@@ -11,8 +11,14 @@ const ROLL_INTERVAL_MS = 3000;
 /** 티커에 보여 줄 최대 순위 */
 const TICKER_SIZE = 10;
 
+export interface TickerItem {
+  key: string;
+  title: string;
+  rankDelta?: RankDelta;
+}
+
 interface LiveTickerProps {
-  items: ClusteredKeyword[];
+  items: TickerItem[];
   /** 마지막으로 랭킹을 받아 온 시각 */
   updatedAt: Date | null;
   onSelect: (keyword: string) => void;
@@ -65,19 +71,19 @@ export default function LiveTicker({ items, updatedAt, onSelect }: LiveTickerPro
         <div className="relative flex-1 min-w-0 h-9 overflow-hidden">
           <AnimatePresence initial={false}>
             <motion.button
-              key={current.normalizedKey}
+              key={current.key}
               type="button"
-              onClick={() => onSelect(current.canonicalKeyword)}
+              onClick={() => onSelect(current.title)}
               initial={{ y: "100%", opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: "-100%", opacity: 0 }}
               transition={{ duration: 0.4, ease: "easeOut" }}
               className="absolute inset-0 flex items-center gap-2.5 text-left cursor-pointer group"
-              aria-label={`${position + 1}위 ${current.canonicalKeyword} 검색하기`}
+              aria-label={`${position + 1}위 ${current.title} 검색하기`}
             >
               <span className="w-5 font-extrabold tabular-nums text-accent">{position + 1}</span>
               <span className="truncate text-sm font-semibold text-foreground group-hover:text-rose-500 transition-colors">
-                {current.canonicalKeyword}
+                {current.title}
               </span>
               <RankDeltaBadge rankDelta={current.rankDelta} />
             </motion.button>
@@ -111,15 +117,15 @@ export default function LiveTicker({ items, updatedAt, onSelect }: LiveTickerPro
           >
             <ol className="grid grid-cols-1 sm:grid-cols-2 sm:grid-flow-col sm:grid-rows-5 gap-x-8 px-4 py-2 border-t border-border/50">
               {top.map((item, i) => (
-                <li key={item.normalizedKey}>
+                <li key={item.key}>
                   <button
                     type="button"
-                    onClick={() => onSelect(item.canonicalKeyword)}
+                    onClick={() => onSelect(item.title)}
                     className="w-full min-h-10 flex items-center gap-2.5 text-left text-sm rounded-lg hover:bg-muted/60 px-1 transition cursor-pointer group"
                   >
                     <span className="w-5 font-extrabold tabular-nums text-accent">{i + 1}</span>
                     <span className="flex-1 min-w-0 truncate group-hover:text-rose-500 transition-colors">
-                      {item.canonicalKeyword}
+                      {item.title}
                     </span>
                     <RankDeltaBadge rankDelta={item.rankDelta} />
                   </button>

@@ -63,6 +63,24 @@ await check("GET /api/trending 시각화 필드(스파크라인·증가율·데�
   }
 });
 
+await check("GET /api/trending/live Google 트렌드 (수집 실패 시 unavailable)", async () => {
+  const res = await fetch(`${BASE}/api/trending/live`);
+  expect(res.status === 200, `HTTP ${res.status}`);
+  const data = await json(res);
+  expect(["google_trends", "unavailable"].includes(data.source), `source 값 이상: ${data.source}`);
+  expect(Array.isArray(data.items), "items 배열 아님");
+  if (data.source === "google_trends") {
+    expect(data.items.length > 0 && typeof data.fetchedAt === "number", "수집 성공인데 항목이 없음");
+    for (const it of data.items) {
+      expect(typeof it.title === "string" && it.title.length > 0, "제목 없음");
+      for (const n of it.news) expect(/^https?:\/\//.test(n.url), `뉴스 주소 이상: ${n.url}`);
+    }
+    console.log(`    (Google 트렌드 ${data.items.length}개, 1위: ${data.items[0].title})`);
+  } else {
+    console.log("    (Google 트렌드 수집 실패 → 자체 랭킹으로 대체 표시)");
+  }
+});
+
 await check("POST /api/trending 정상 검색어 기록", async () => {
   const res = await fetch(`${BASE}/api/trending`, {
     method: "POST",

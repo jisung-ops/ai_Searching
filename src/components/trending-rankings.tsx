@@ -2,14 +2,15 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence, LayoutGroup, MotionConfig } from "framer-motion";
-import { ArrowUpRight, Cpu, Flame, RefreshCw, Sparkles, TrendingUp } from "lucide-react";
-import type { ClusteredKeyword, TimePeriod, TrendCategory, TrendingResponse } from "@/lib/trending/types";
+import { Cpu, RefreshCw, Sparkles } from "lucide-react";
+import type { ClusteredKeyword, LiveTrendsResponse, TimePeriod, TrendCategory, TrendingResponse } from "@/lib/trending/types";
+import { formatRelativeTime, fromClusteredKeyword, fromLiveTrend } from "@/lib/trending/display";
 import LiveTicker from "@/components/trending/live-ticker";
-import Sparkline from "@/components/trending/sparkline";
-import RankDeltaBadge from "@/components/trending/rank-delta-badge";
 import AlgorithmModal from "@/components/trending/algorithm-modal";
+import { CARD, DemoBadge, HeroCard, PERIODS, PeriodTabs, RestListCard, RunnerCard } from "@/components/trending/bento-cards";
+import { CategoryShareCard, NewsFeedCard, OmniSeekRankingCard, RisingCard } from "@/components/trending/side-cards";
 
-// 기본 오프라인 폴백 데이터 (API 응답을 받지 못했을 때 표시)
+// 기본 오프라인 폴백 데이터 (자체 랭킹 API 응답을 받지 못했을 때 표시)
 const FALLBACK_BASE: Omit<ClusteredKeyword, "sparkline" | "growthRate" | "isDemo">[] = [
   {
     canonicalKeyword: "DeepSeek V3 & R1",
@@ -127,30 +128,6 @@ const DEFAULT_FALLBACK_ITEMS: ClusteredKeyword[] = FALLBACK_BASE.map((item) => (
 /** 자동 새로고침 주기(초) */
 const REFRESH_SECONDS = 30;
 
-const PERIODS: { id: TimePeriod; tab: string; span: string; start: string }[] = [
-  { id: "1h", tab: "1시간", span: "최근 1시간", start: "1시간 전" },
-  { id: "24h", tab: "24시간", span: "최근 24시간", start: "24시간 전" },
-  { id: "7d", tab: "7일", span: "최근 7일", start: "7일 전" },
-];
-
-const CATEGORY_META: Record<Exclude<TrendCategory, "all">, { label: string; bar: string; text: string }> = {
-  ai: { label: "AI/LLM", bar: "bg-blue-600", text: "text-blue-600 dark:text-blue-400" },
-  code: { label: "개발/코드", bar: "bg-accent", text: "text-accent" },
-  academic: { label: "학술/연구", bar: "bg-violet-600", text: "text-violet-600 dark:text-violet-400" },
-  business: { label: "비즈니스", bar: "bg-emerald-700", text: "text-emerald-700 dark:text-emerald-400" },
-  trend: { label: "트렌드", bar: "bg-amber-500", text: "text-amber-700 dark:text-amber-400" },
-};
-
-function categoryMeta(category: TrendCategory) {
-  return category === "all" ? CATEGORY_META.trend : CATEGORY_META[category];
-}
-
-function formatGrowth(rate: number): string {
-  return rate > 999 ? "+999%↑" : `+${rate}%`;
-}
-
-const CARD = "rounded-3xl bg-card/80 border border-border/60 shadow-xs backdrop-blur-sm";
-
 /**
  * 전역 검색 쿼리 기록 헬퍼 함수
  * 사용자가 검색창에 질의를 입력하고 엔터를 누를 때 자동 호출됨
@@ -176,22 +153,24 @@ interface TrendingRankingsProps {
 
 /**
  * 첫 화면 실시간 랭킹
- * - 상단: 실시간 검색어 롤링 티커
- * - 하단: 벤토 그리드 (1위 추이 그래프, 2·3위, 급상승 TOP 3, 4~10위, 카테고리 비중)
- * - 순위가 바뀌면 카드가 새 자리로 미끄러지듯 이동한다 (framer-motion 공유 레이아웃)
+ * - 메인 데이터: Google 트렌드 한국 급상승 검색어 (서버에서 1시간 캐시, 무료 공개 RSS)
+ * - 보조 데이터: OmniSeek 이용자 검색을 시간 감쇠 점수로 집계한 자체 랭킹
+ * - Google 트렌드를 받지 못하면 자체 랭킹(시드 데이터 포함)으로 같은 화면을 채운다.
  */
 export default function TrendingRankings({ onSelectKeyword }: TrendingRankingsProps) {
   const [period, setPeriod] = useState<TimePeriod>("24h");
   const [items, setItems] = useState<ClusteredKeyword[] | null>(null);
   const [includesDemo, setIncludesDemo] = useState(false);
-  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [live, setLive] = useState<LiveTrendsResponse | null>(null);
+  const [isLiveLoaded, setIsLiveLoaded] = useState(false);
+  const [now, setNow] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [showAlgoModal, setShowAlgoModal] = useState(false);
   const [isAutoRefresh, setIsAutoRefresh] = useState(true);
   const [countdown, setCountdown] = useState(REFRESH_SECONDS);
   const [isJustUpdated, setIsJustUpdated] = useState(false);
 
-  // 랭킹 조회 (isSilent=true면 백그라운드 갱신이라 로딩 표시를 하지 않음)
+  // 자체 랭킹 조회 (isSilent=true면 백그라운드 갱신이라 로딩 표시를 하지 않음)
   const fetchRankings = useCallback(async (p: TimePeriod, isSilent = false) => {
     if (!isSilent) setIsLoading(true);
     try {
@@ -210,11 +189,31 @@ export default function TrendingRankings({ onSelectKeyword }: TrendingRankingsPr
       setIncludesDemo(true);
     } finally {
       if (!isSilent) setIsLoading(false);
-      setUpdatedAt(new Date());
+      setNow(Date.now());
       setIsJustUpdated(true);
       setTimeout(() => setIsJustUpdated(false), 2200);
     }
   }, []);
+
+  // Google 트렌드 조회 (서버가 1시간 캐시하므로 자주 불러도 외부 요청은 늘지 않음)
+  const fetchLive = useCallback(async () => {
+    try {
+      const res = await fetch("/api/trending/live");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: LiveTrendsResponse = await res.json();
+      setLive(data);
+    } catch {
+      // 실패하면 이전 결과를 유지하고, 처음부터 없으면 자체 랭킹으로 화면을 채운다
+    } finally {
+      setIsLiveLoaded(true);
+      setNow(Date.now());
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => fetchLive(), 0);
+    return () => clearTimeout(timer);
+  }, [fetchLive]);
 
   // 기간 변경 시 즉시 조회 & 카운트다운 초기화
   useEffect(() => {
@@ -233,61 +232,54 @@ export default function TrendingRankings({ onSelectKeyword }: TrendingRankingsPr
       setCountdown((prev) => {
         if (prev <= 1) {
           fetchRankings(period, true);
+          fetchLive();
           return REFRESH_SECONDS;
         }
         return prev - 1;
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [isAutoRefresh, period, fetchRankings]);
+  }, [isAutoRefresh, period, fetchRankings, fetchLive]);
 
   const handleManualRefresh = () => {
     fetchRankings(period, false);
+    fetchLive();
     setCountdown(REFRESH_SECONDS);
   };
 
   const periodMeta = PERIODS.find((p) => p.id === period) ?? PERIODS[1];
-  const list = items ?? [];
-  const top10 = list.slice(0, 10);
-  const hero = top10[0];
-  const runners = top10.slice(1, 3);
-  const rest = top10.slice(3, 10);
-
-  // 급상승 TOP 3: 기간 앞쪽 절반 대비 뒤쪽 절반 증가율 순
-  const rising = top10
-    .filter((it): it is ClusteredKeyword & { growthRate: number } => it.growthRate !== null && it.growthRate > 0)
-    .sort((a, b) => b.growthRate - a.growthRate)
-    .slice(0, 3);
-  const maxGrowth = rising.length > 0 ? Math.min(rising[0].growthRate, 999) : 1;
-
-  // 카테고리별 검색 비중
-  const totalCount = top10.reduce((sum, it) => sum + it.rawCount, 0);
-  const categoryTotals = new Map<TrendCategory, number>();
-  for (const it of top10) categoryTotals.set(it.category, (categoryTotals.get(it.category) ?? 0) + it.rawCount);
-  const categoryShares = [...categoryTotals.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([category, count]) => ({
-      category,
-      meta: categoryMeta(category),
-      pct: totalCount > 0 ? (count / totalCount) * 100 : 0,
-    }));
+  const isGoogleMode = (live?.items.length ?? 0) > 0;
+  const ranking = items ?? [];
+  const primary = isGoogleMode
+    ? (live?.items ?? []).slice(0, 10).map(fromLiveTrend)
+    : ranking.slice(0, 10).map(fromClusteredKeyword);
+  const maxMagnitude = primary.reduce((max, it) => Math.max(max, it.magnitude), 0);
+  const hero = primary[0];
+  const isReady = isLiveLoaded && (isGoogleMode || items !== null);
 
   return (
     <MotionConfig reducedMotion="user">
       <div className="w-full max-w-5xl mx-auto mt-6 px-4 flex flex-col gap-4">
-        <LiveTicker items={list} updatedAt={updatedAt} onSelect={onSelectKeyword} />
+        <LiveTicker items={primary} updatedAt={now ? new Date(now) : null} onSelect={onSelectKeyword} />
 
-        {/* 섹션 헤더: 제목, 데모 표시, 기간 탭, LIVE, 기술 스펙, 새로고침 */}
+        {/* 섹션 헤더 */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-2">
           <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-lg font-extrabold tracking-tight text-foreground">지금 뜨는 주제</h2>
-            {includesDemo && (
-              <span
-                title="랭킹 일부는 시연용 시드 데이터입니다. 실제 검색이 쌓이면 자동으로 반영됩니다."
-                className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30"
+            <h2 className="text-lg font-extrabold tracking-tight text-foreground">
+              {isGoogleMode ? "지금 한국에서 뜨는 검색어" : "지금 뜨는 주제"}
+            </h2>
+            {isGoogleMode ? (
+              <a
+                href="https://trends.google.com/trending?geo=KR"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] font-semibold px-2 py-0.5 rounded-full border border-border/70 bg-muted/50 text-muted-foreground hover:text-foreground transition"
               >
-                데모 데이터 포함
-              </span>
+                출처: Google 트렌드
+                {live?.fetchedAt && now ? ` · ${formatRelativeTime(live.fetchedAt, now)} 수집` : ""}
+              </a>
+            ) : (
+              includesDemo && <DemoBadge />
             )}
             <AnimatePresence>
               {isJustUpdated && (
@@ -304,23 +296,7 @@ export default function TrendingRankings({ onSelectKeyword }: TrendingRankingsPr
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
-            <div role="group" aria-label="집계 기간" className="flex gap-0.5 p-0.5 rounded-xl bg-muted/70 border border-border/40">
-              {PERIODS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  aria-pressed={period === p.id}
-                  onClick={() => setPeriod(p.id)}
-                  className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    period === p.id
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {p.tab}
-                </button>
-              ))}
-            </div>
+            {!isGoogleMode && <PeriodTabs period={period} onChange={setPeriod} />}
 
             <button
               type="button"
@@ -374,226 +350,37 @@ export default function TrendingRankings({ onSelectKeyword }: TrendingRankingsPr
           </div>
         )}
 
-        {items === null ? (
+        {!isReady ? (
           <BentoSkeleton />
         ) : !hero ? (
           <div className={`${CARD} p-8 text-center text-sm text-muted-foreground`}>아직 집계된 검색어가 없습니다.</div>
         ) : (
           <LayoutGroup>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3.5">
-              {/* 1위: 추이 그래프가 있는 큰 카드 */}
-              <motion.article
-                layoutId={`trend-${hero.normalizedKey}`}
-                layout="position"
-                className={`${CARD} md:col-span-2 md:row-span-2 p-5 sm:p-6 flex flex-col gap-4`}
-              >
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="w-8 h-8 rounded-xl bg-foreground text-background font-extrabold flex items-center justify-center">1</span>
-                  <RankDeltaBadge rankDelta={hero.rankDelta} />
-                  {hero.status === "hot" && (
-                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400 bg-rose-500/10 px-1.5 py-0.5 rounded-md border border-rose-500/20">
-                      <Flame className="w-3 h-3" aria-hidden="true" /> HOT
-                    </span>
-                  )}
-                  <span className={`text-xs font-semibold ${categoryMeta(hero.category).text}`}>{categoryMeta(hero.category).label}</span>
-                </div>
-
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => onSelectKeyword(hero.canonicalKeyword)}
-                    className="text-left group cursor-pointer"
-                  >
-                    <h3 className="text-2xl sm:text-[28px] font-extrabold tracking-tight leading-tight text-foreground group-hover:text-rose-500 transition-colors">
-                      {hero.canonicalKeyword}
-                      <ArrowUpRight className="inline w-5 h-5 ml-1 opacity-40 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
-                    </h3>
-                  </button>
-                  {hero.aiSummary && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{hero.aiSummary}</p>}
-                </div>
-
-                <div className="flex items-baseline gap-2">
-                  <span className="text-3xl font-extrabold tabular-nums text-foreground">{hero.rawCount.toLocaleString("ko-KR")}</span>
-                  <span className="text-xs text-muted-foreground">회 검색 · {periodMeta.span}</span>
-                </div>
-
-                {hero.sparkline.length > 1 && (
-                  <div className="flex-1 min-h-[110px] flex flex-col gap-1.5">
-                    <Sparkline
-                      variant="area"
-                      data={hero.sparkline}
-                      label={hero.canonicalKeyword}
-                      width={300}
-                      height={90}
-                      className="w-full flex-1 min-h-[100px]"
-                    />
-                    <div className="flex justify-between text-[11px] text-muted-foreground">
-                      <span>{periodMeta.start}</span>
-                      <span>지금</span>
-                    </div>
-                  </div>
-                )}
-
-                {hero.relatedQueries.length > 0 && (
-                  <div className="flex gap-1.5 flex-wrap">
-                    {hero.relatedQueries.slice(0, 4).map((rel) => (
-                      <button
-                        key={rel}
-                        type="button"
-                        onClick={() => onSelectKeyword(rel)}
-                        className="min-h-8 px-3 rounded-full border border-border/70 bg-muted/50 hover:bg-rose-500/10 hover:border-rose-500/30 hover:text-rose-600 dark:hover:text-rose-400 text-xs text-foreground transition cursor-pointer"
-                      >
-                        {rel}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </motion.article>
-
-              {/* 2·3위 카드 */}
-              {runners.map((item, i) => (
-                <motion.button
-                  key={item.normalizedKey}
-                  layoutId={`trend-${item.normalizedKey}`}
-                  layout="position"
-                  type="button"
-                  onClick={() => onSelectKeyword(item.canonicalKeyword)}
-                  className={`${CARD} p-4 flex flex-col gap-2.5 text-left cursor-pointer group hover:border-rose-500/40 hover:shadow-md transition-[border-color,box-shadow]`}
-                >
-                  <div className="w-full flex items-center gap-1.5">
-                    <span
-                      className={`w-7 h-7 rounded-lg font-extrabold text-sm flex items-center justify-center ${
-                        i === 0 ? "bg-slate-300 text-slate-900" : "bg-amber-700 text-amber-50"
-                      }`}
-                    >
-                      {i + 2}
-                    </span>
-                    <RankDeltaBadge rankDelta={item.rankDelta} />
-                    <span className={`ml-auto text-[11px] font-semibold ${categoryMeta(item.category).text}`}>
-                      {categoryMeta(item.category).label}
-                    </span>
-                  </div>
-                  <span className="font-bold text-base leading-snug line-clamp-2 text-foreground group-hover:text-rose-500 transition-colors">
-                    {item.canonicalKeyword}
-                  </span>
-                  <div className="w-full mt-auto flex items-end justify-between gap-2">
-                    <span className="text-xl font-extrabold tabular-nums text-foreground">
-                      {item.rawCount.toLocaleString("ko-KR")}
-                      <span className="text-xs font-medium text-muted-foreground"> 회</span>
-                    </span>
-                    <Sparkline data={item.sparkline} label={item.canonicalKeyword} />
-                  </div>
-                </motion.button>
+              <HeroCard item={hero} now={now} periodMeta={periodMeta} onSelect={onSelectKeyword} />
+              {primary.slice(1, 3).map((item, i) => (
+                <RunnerCard key={item.key} item={item} rank={i + 2} maxMagnitude={maxMagnitude} onSelect={onSelectKeyword} />
               ))}
+              <RestListCard items={primary.slice(3, 10)} startRank={4} maxMagnitude={maxMagnitude} onSelect={onSelectKeyword} />
 
-              {/* 급상승 TOP 3 */}
-              <article className={`${CARD} md:col-span-2 p-4 sm:p-5 flex flex-col gap-3`}>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <TrendingUp className="w-4 h-4 text-rose-500" aria-hidden="true" />
-                  <h3 className="text-sm font-bold text-foreground">급상승 TOP 3</h3>
-                  <span className="text-xs text-muted-foreground">기간 앞쪽 절반 대비 검색 증가율</span>
-                </div>
-                {rising.length === 0 ? (
-                  <p className="text-xs text-muted-foreground py-2">이 기간에 검색이 늘고 있는 주제가 아직 없습니다.</p>
-                ) : (
-                  <ul className="flex flex-col gap-2.5">
-                    {rising.map((item) => (
-                      <li key={item.normalizedKey}>
-                        <button
-                          type="button"
-                          onClick={() => onSelectKeyword(item.canonicalKeyword)}
-                          className="w-full flex items-center gap-2.5 text-left cursor-pointer group"
-                        >
-                          <span className="w-36 sm:w-44 shrink-0 truncate text-[13px] font-semibold text-foreground group-hover:text-rose-500 transition-colors">
-                            {item.canonicalKeyword}
-                          </span>
-                          <span className="flex-1 h-2.5 rounded-full bg-muted overflow-hidden" aria-hidden="true">
-                            <motion.span
-                              className="block h-full rounded-full bg-rose-500"
-                              initial={{ width: 0 }}
-                              animate={{ width: `${Math.max(8, (Math.min(item.growthRate, 999) / maxGrowth) * 100)}%` }}
-                              transition={{ duration: 0.6, ease: "easeOut" }}
-                            />
-                          </span>
-                          <span className="w-14 shrink-0 text-right text-[13px] font-extrabold tabular-nums text-rose-600 dark:text-rose-400">
-                            {formatGrowth(item.growthRate)}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </article>
-
-              {/* 4~10위 목록 */}
-              {rest.length > 0 && (
-                <article className={`${CARD} md:col-span-2 px-4 sm:px-5 py-2`}>
-                  <h3 className="sr-only">4위부터 10위</h3>
-                  <ol>
-                    {rest.map((item, i) => (
-                      <motion.li
-                        key={item.normalizedKey}
-                        layoutId={`trend-${item.normalizedKey}`}
-                        layout="position"
-                        className="border-b border-border/40 last:border-b-0"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onSelectKeyword(item.canonicalKeyword)}
-                          className="w-full min-h-11 flex items-center gap-2.5 text-left cursor-pointer group"
-                        >
-                          <span className="w-5 font-extrabold tabular-nums text-accent">{i + 4}</span>
-                          <span className="w-10 shrink-0 flex">
-                            <RankDeltaBadge rankDelta={item.rankDelta} />
-                          </span>
-                          <span className="flex-1 min-w-0 truncate text-sm font-semibold text-foreground group-hover:text-rose-500 transition-colors">
-                            {item.canonicalKeyword}
-                          </span>
-                          <Sparkline data={item.sparkline} label={item.canonicalKeyword} width={72} height={24} />
-                          <span className="w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-                            {item.rawCount.toLocaleString("ko-KR")}
-                          </span>
-                        </button>
-                      </motion.li>
-                    ))}
-                  </ol>
-                </article>
+              {isGoogleMode ? (
+                <>
+                  <OmniSeekRankingCard
+                    items={items}
+                    includesDemo={includesDemo}
+                    period={period}
+                    onPeriodChange={setPeriod}
+                    periodMeta={periodMeta}
+                    onSelect={onSelectKeyword}
+                  />
+                  <NewsFeedCard trends={primary} />
+                </>
+              ) : (
+                <>
+                  <RisingCard items={ranking.slice(0, 10)} onSelect={onSelectKeyword} />
+                  <CategoryShareCard items={ranking.slice(0, 10)} includesDemo={includesDemo} periodMeta={periodMeta} />
+                </>
               )}
-
-              {/* 카테고리별 검색 비중 */}
-              <article className={`${CARD} md:col-span-2 p-4 sm:p-5 flex flex-col gap-3.5`}>
-                <div className="flex items-baseline justify-between gap-2 flex-wrap">
-                  <h3 className="text-sm font-bold text-foreground">카테고리별 검색 비중</h3>
-                  <span className="text-xs text-muted-foreground">
-                    {periodMeta.span} · 총 {totalCount.toLocaleString("ko-KR")}회 · 토픽 {top10.length}개
-                  </span>
-                </div>
-                <div className="flex h-3.5 rounded-full overflow-hidden gap-0.5" aria-hidden="true">
-                  {categoryShares.map((share) => (
-                    <motion.div
-                      key={share.category}
-                      className={share.meta.bar}
-                      initial={false}
-                      animate={{ width: `${share.pct}%` }}
-                      transition={{ duration: 0.5, ease: "easeOut" }}
-                    />
-                  ))}
-                </div>
-                <ul className="grid grid-cols-2 gap-x-4 gap-y-2">
-                  {categoryShares.map((share) => (
-                    <li key={share.category} className="flex items-center gap-2 text-[13px] text-foreground">
-                      <span className={`w-2.5 h-2.5 rounded-sm shrink-0 ${share.meta.bar}`} aria-hidden="true" />
-                      <span className="flex-1">{share.meta.label}</span>
-                      <span className="font-bold tabular-nums">{Math.round(share.pct)}%</span>
-                    </li>
-                  ))}
-                </ul>
-                {includesDemo && (
-                  <p className="mt-auto pt-3 border-t border-border/50 text-xs leading-relaxed text-muted-foreground">
-                    순위 일부는 시연용 시드 데이터입니다. 실제 검색이 쌓이면 같은 알고리즘(시간 감쇠 점수 + 유사 검색어 묶기)으로 자동 반영됩니다.
-                  </p>
-                )}
-              </article>
             </div>
           </LayoutGroup>
         )}
