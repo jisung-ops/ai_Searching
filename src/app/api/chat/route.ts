@@ -4,6 +4,7 @@ import { z } from "zod";
 import { assertSafeUrl, safeFetchText, UnsafeUrlError } from "@/lib/security/safe-fetch";
 import { getClientIp, getRateLimiter, RATE_LIMITS } from "@/lib/security/rate-limit";
 import { MAX_CHAT_BODY_BYTES, parseChatBody } from "@/lib/chat/validation";
+import { buildDateContext, buildSearchRules, maxSteps, shouldForceAnswer } from "@/lib/chat/search-policy";
 
 interface TavilyRawResult {
   title: string;
@@ -293,6 +294,9 @@ export async function POST(req: Request) {
       systemPrompt = "너는 트렌디한 소셜 미디어 트렌드와 대중의 반응을 모니터링하는 전문 웹 리서처야. Reddit, YouTube 등 커뮤니티 상의 여론, 최신 트렌드, 그리고 사람들의 생각과 평판을 종합하여 직관적이고 흥미롭게 마크다운 형식으로 요약해줘.";
     }
 
+    // 현재 날짜(모델은 오늘 날짜를 모름)와 검색 사용 규칙
+    systemPrompt += `\n\n${buildDateContext()}\n\n${buildSearchRules(isProMode)}`;
+
     // Add validation rules for character count constraints
     systemPrompt += "\n\n[조건 검증 규칙] 만약 사용자가 특정 글자 수 제한(예: 6글자, 5자 등)이 있는 단어나 문장을 요청하는 경우, 답변을 출력하기 전에 각 단어의 실제 글자 수를 음절 단위로 철저히 세어보고 검증하십시오. 요구한 글자 수와 일치하지 않는 단어는 절대 최종 답변에 포함해서는 안 됩니다.";
 
@@ -328,7 +332,7 @@ ${c.content}
       systemPrompt += `
 \n\n[프로/심층 탐구 모드 규칙]
 1. 사용자의 질문에 대해 다각도로 깊이 있게 파헤치고 조사하여 전문적이고 심층적인 보고서 형식으로 답변을 구성하십시오.
-2. 질문에 충실히 답하기 위해 한 번의 검색만으로는 부족할 수 있으므로, 필요하다면 관련 서브 주제나 추가 키워드에 대해 여러 차례 순차적으로 'searchWeb' 도구를 호출해 관련 지식을 깊고 꼼꼼하게 탐색하십시오. (최대 3~4회 검색 가능)
+2. 질문에 충실히 답하기 위해 한 번의 검색만으로는 부족할 수 있으므로, 필요하다면 관련 서브 주제나 추가 키워드에 대해 여러 차례 순차적으로 'searchWeb' 도구를 호출해 관련 지식을 깊고 꼼꼼하게 탐색하십시오. (검색 사용 규칙의 최대 횟수 이내)
 3. 단순 정보 요약을 넘어 정보 간의 인과관계 분석, 상충하는 의견의 비교/대조, 또는 최신 트렌드/동향과 한계점을 함께 기술하여 깊이 있는 고품질의 지식 콘텐츠를 작성해 주십시오.
 4. 답변 구조는 다음 마크다운 레이아웃을 강력히 권장합니다:
    - **요약**: 핵심 답변 요약 (3줄 이내)
@@ -710,7 +714,12 @@ ${c.content}
           },
         }),
       },
-      stopWhen: stepCountIs(isProMode ? 8 : 5),
+      stopWhen: stepCountIs(maxSteps(isProMode)),
+      // 검색 횟수 상한에 도달했거나 마지막 단계면 도구 사용을 막아 반드시 답변 텍스트를 쓰게 함
+      prepareStep: ({ steps, stepNumber }) => {
+        const searchCalls = steps.reduce((n, s) => n + s.toolCalls.length, 0);
+        return shouldForceAnswer(searchCalls, stepNumber, isProMode) ? { toolChoice: "none" } : {};
+      },
       maxRetries: 1,
       experimental_transform: smoothStream(),
     });

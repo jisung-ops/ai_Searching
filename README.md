@@ -75,7 +75,9 @@ npm run smoke              # SMOKE_CHAT=1 을 주면 /api/chat 도 검사
 ### 검색과 답변
 - **실시간 웹 검색**: Tavily API로 검색한 결과를 답변 근거로 사용합니다.
 - **포커스 모드**: 전체 웹 / 학술(arXiv, Wikipedia 등) / 코드(GitHub, StackOverflow 등) / 소셜·유튜브로 검색 범위를 좁히고, 모드에 맞는 어조로 답합니다.
-- **프로(심층 탐구) 모드**: AI가 키워드를 스스로 도출해 여러 번 검색하고 교차 검증한 뒤 보고서를 작성합니다. 일반 모드는 최대 5단계, 프로 모드는 최대 8단계(`stepCountIs`)까지 도구를 호출하며, 검색당 결과 수도 3개에서 5개로 늘어납니다.
+- **프로(심층 탐구) 모드**: AI가 키워드를 스스로 도출해 여러 번 검색하고 교차 검증한 뒤 보고서를 작성합니다. 검색당 결과 수도 3개에서 5개로 늘어납니다.
+- **검색 횟수 상한과 답변 보장** ([search-policy.ts](src/lib/chat/search-policy.ts)): 웹 검색은 일반 모드 최대 2회, 프로 모드 최대 4회까지 허용합니다. 상한에 도달하거나 마지막 단계가 되면 `prepareStep`에서 도구 사용을 막아(`toolChoice: "none"`) 반드시 답변 텍스트를 작성하게 합니다. 이전에는 모델이 단계를 모두 검색에 써서 답변 없이 끝나는 경우가 있었습니다.
+- **현재 날짜 인식**: 시스템 프롬프트에 한국 시간 기준 오늘 날짜를 넣어, "최신·올해·오늘" 같은 질문을 실제 날짜 기준으로 해석하고 검색어에도 올해 연도를 쓰게 합니다.
 - **스트리밍 답변**: Vercel AI SDK의 `smoothStream`으로 글자가 자연스럽게 출력됩니다. API 오류 시에도 UI Message Stream 형식의 Fallback 응답으로 화면이 비지 않게 합니다.
 - **사고 흐름(Reasoning) 표시**: 답변 생성 중 AI의 추론 단계를 시각화합니다.
 - **인라인 인용 툴팁**: 본문의 `[1]`, `[2]`에 마우스를 올리면 출처 제목·도메인·파비콘·요약과 바로가기 버튼이 나타납니다. 모바일 터치도 지원합니다.
@@ -184,7 +186,9 @@ src/
 │   ├── search-box.tsx           # 첫 화면 검색창, 포커스 모드 선택
 │   └── trending-rankings.tsx    # 인기 검색어 위젯
 └── lib/
-    ├── chat/validation.ts       # 채팅 요청 메시지 개수·길이 검증
+    ├── chat/
+    │   ├── validation.ts        # 채팅 요청 메시지 개수·길이 검증
+    │   └── search-policy.ts     # 검색 횟수 상한·답변 강제, 현재 날짜 안내
     ├── security/
     │   ├── safe-fetch.ts        # SSRF 방어 fetch
     │   └── rate-limit.ts        # IP별 요청 횟수 제한
@@ -193,6 +197,7 @@ tests/
 ├── setup/resolve-ts.mjs         # 테스트용 TS import 해석 훅 (@/ 별칭 지원)
 ├── chat-validation.test.mjs
 ├── rate-limit.test.mjs
+├── search-policy.test.mjs
 ├── safe-fetch.test.mjs
 └── trending.test.mjs
 scripts/
