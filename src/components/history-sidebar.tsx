@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { Plus, Trash2, X, MessageSquare, Compass, Sun, Moon, History, Globe, Image as ImageIcon, Folder, Sparkles } from "lucide-react";
+import { Plus, Trash2, X, MessageSquare, Compass, Sun, Moon, History, Globe, Sparkles } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { UIMessage } from "@ai-sdk/react";
 
@@ -228,30 +228,6 @@ export default function HistorySidebar({
             <Globe className="w-5 h-5 text-sky-600 dark:text-sky-400" />
             <span className="absolute left-full ml-3 px-2.5 py-1 rounded-lg bg-[#2D2B2A] text-white text-xs font-medium whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50 shadow-md">
               실시간 웹 검색
-            </span>
-          </button>
-
-          {/* Icon 4: Image Generation Mode */}
-          <button
-            onClick={onNewSearch}
-            className="relative group p-3 rounded-2xl hover:bg-[#FDFCF9] dark:hover:bg-[#2C2927] text-[#5C4A3E] dark:text-[#E6DEC8] transition-all cursor-pointer"
-            title="AI 이미지 생성 모드"
-          >
-            <ImageIcon className="w-5 h-5 text-amber-600 dark:text-amber-400" />
-            <span className="absolute left-full ml-3 px-2.5 py-1 rounded-lg bg-[#2D2B2A] text-white text-xs font-medium whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50 shadow-md">
-              이미지 생성
-            </span>
-          </button>
-
-          {/* Icon 5: Files / Documents */}
-          <button
-            onClick={onNewSearch}
-            className="relative group p-3 rounded-2xl hover:bg-[#FDFCF9] dark:hover:bg-[#2C2927] text-[#5C4A3E] dark:text-[#E6DEC8] transition-all cursor-pointer"
-            title="문서 및 파일 업로드 분석"
-          >
-            <Folder className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-            <span className="absolute left-full ml-3 px-2.5 py-1 rounded-lg bg-[#2D2B2A] text-white text-xs font-medium whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50 shadow-md">
-              파일 분석
             </span>
           </button>
         </div>
