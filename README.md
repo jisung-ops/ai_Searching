@@ -219,6 +219,12 @@ Google 트렌드를 한 번도 받아 오지 못하면(네트워크 차단 등) 
 - 알 수 없는 `focusMode`는 `all`로 처리하고, `isProMode`는 `true` 값일 때만 켭니다.
 - 거절된 요청의 사유는 한국어 일반 텍스트로 반환하며, 화면 상단 알림으로 표시됩니다.
 
+### PDF 인쇄 XSS 방지 — [html-escape.ts](src/lib/security/html-escape.ts)
+PDF 인쇄용 문서는 HTML 문자열로 조립하므로, 질문에 `</title><script>…`를 넣으면 인쇄 창에서 코드가 실행될 수 있습니다. 이를 막기 위해:
+- 질문 제목·질문 본문·출처 제목·AI 사고 흐름은 `escapeHtml`로 `& < > " ' \``를 문자로 바꿔 넣습니다.
+- 출처 링크는 `safeHrefAttr`로 `http(s)` 주소만 허용합니다. `javascript:`, `data:`, 공백·제어문자를 끼운 우회(`java\tscript:`)는 링크 없이 제목만 남깁니다.
+- 답변 본문은 react-markdown이 원본 HTML을 렌더링하지 않고 위험한 링크를 걸러 낸 결과를 그대로 씁니다.
+
 ---
 
 ## 🔌 API

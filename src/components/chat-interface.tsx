@@ -9,6 +9,7 @@ import remarkGfm from "remark-gfm";
 import { AnimatePresence, motion } from "framer-motion";
 import InteractiveChart from "./interactive-chart";
 import { orderSourcesForCitation } from "@/lib/search/citations";
+import { escapeHtml, safeHrefAttr } from "@/lib/security/html-escape";
 
 interface ChatInterfaceProps {
   messages: UIMessage[];
@@ -1405,12 +1406,14 @@ export default function ChatInterface({
     }
 
     const firstUserMsg = messages.find((m) => m.role === "user");
-    const firstQuery = firstUserMsg && firstUserMsg.parts
+    const rawFirstQuery = firstUserMsg && firstUserMsg.parts
       ? firstUserMsg.parts
           .filter((p) => p && p.type === "text")
           .map((p) => (p as { type: "text"; text?: string }).text || "")
           .join("") || "OmniSeek AI 검색 결과"
       : "OmniSeek AI 검색 결과";
+    // 인쇄용 HTML은 문자열로 조립하므로 외부에서 온 텍스트는 모두 이스케이프한다(XSS 방지).
+    const firstQuery = escapeHtml(rawFirstQuery);
 
     let printHtml = `
       <!DOCTYPE html>
@@ -1616,7 +1619,7 @@ export default function ChatInterface({
           printHtml += `
             <div class="message-pair">
               <div class="user-bubble">
-                ❓ 질문: ${textElement.innerText}
+                ❓ 질문: ${escapeHtml(textElement.innerText)}
               </div>
           `;
         }
@@ -1633,9 +1636,12 @@ export default function ChatInterface({
                 <div class="sources-grid">
             `;
             links.forEach((link) => {
-              const href = link.getAttribute("href") || "#";
-              const title = link.querySelector(".truncate")?.textContent || link.textContent || "출처 링크";
-              printHtml += `<a href="${href}" target="_blank" class="source-link-card">${title}</a>`;
+              const href = safeHrefAttr(link.getAttribute("href"));
+              const title = escapeHtml(link.querySelector(".truncate")?.textContent || link.textContent || "출처 링크");
+              // http(s)가 아닌 주소(javascript: 등)는 링크 없이 제목만 남긴다.
+              printHtml += href
+                ? `<a href="${href}" target="_blank" rel="noopener noreferrer" class="source-link-card">${title}</a>`
+                : `<span class="source-link-card">${title}</span>`;
             });
             printHtml += `
                 </div>
@@ -1651,7 +1657,7 @@ export default function ChatInterface({
             printHtml += `
               <div class="reasoning-box">
                 <strong>💡 AI 사고 흐름 (Reasoning)</strong>
-                ${reasoningText}
+                ${escapeHtml(reasoningText)}
               </div>
             `;
           }
