@@ -12,11 +12,31 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const SITE_URL = "https://ai-searching.vercel.app";
+const SITE_TITLE = "OmniSeek AI — 출처를 인용하는 실시간 AI 검색";
+const SITE_DESCRIPTION =
+  "질문하면 웹을 실시간으로 검색하고, 번호가 달린 출처와 함께 답변을 스트리밍하는 AI 검색 서비스입니다. 첫 화면에서 지금 한국의 급상승 검색어도 볼 수 있습니다.";
+
+// 링크 공유 미리보기(Open Graph·X 카드). 이미지는 app/opengraph-image.tsx가 생성한다.
 export const metadata: Metadata = {
-  title: "AI Searching - 실시간 AI 검색 & 답변 엔진",
-  description: "질문을 입력하면 실시간으로 지식을 검색하고 정리하여 명확한 답변을 제시하는 AI 기반 검색 서비스입니다.",
-  keywords: ["AI 검색", "AI Searching", "인공지능", "실시간 검색", "Perplexity", "질의응답"],
-  authors: [{ name: "AI Searching Team" }],
+  metadataBase: new URL(SITE_URL),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  keywords: ["AI 검색", "OmniSeek AI", "인공지능", "실시간 검색", "출처 인용", "급상승 검색어"],
+  authors: [{ name: "jisung-ops", url: "https://github.com/jisung-ops" }],
+  openGraph: {
+    type: "website",
+    locale: "ko_KR",
+    url: "/",
+    siteName: "OmniSeek AI",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+  },
 };
 
 export const viewport: Viewport = {
